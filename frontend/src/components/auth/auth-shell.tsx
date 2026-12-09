@@ -9,6 +9,7 @@ export function AuthShell({
   children,
   footer,
   backLink,
+  contentMaxWidthClassName = "max-w-md",
 }: {
   eyebrow: string
   title: string
@@ -17,6 +18,7 @@ export function AuthShell({
   footer: React.ReactNode
   /** Optional; the portal root is authenticated, so pages opt in explicitly. */
   backLink?: { href: string; label: string }
+  contentMaxWidthClassName?: string
 }) {
   return (
     <main className="relative min-h-screen overflow-hidden bg-foreground px-4 py-6 text-background sm:px-6">
@@ -36,7 +38,7 @@ export function AuthShell({
           ) : null}
         </div>
         <div className="flex flex-1 items-center justify-center py-12">
-          <div className="w-full max-w-md">
+          <div className={`w-full ${contentMaxWidthClassName}`}>
             <div className="mb-6 flex size-12 items-center justify-center rounded-2xl bg-accent text-foreground shadow-lg shadow-accent/20">
               <Dumbbell className="size-6" />
             </div>

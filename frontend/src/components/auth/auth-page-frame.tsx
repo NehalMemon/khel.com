@@ -8,6 +8,7 @@ export function AuthPageFrame({
   children,
   footer,
   backLink,
+  contentMaxWidthClassName,
 }: {
   eyebrow: string
   title: string
@@ -15,6 +16,7 @@ export function AuthPageFrame({
   children: ReactNode
   footer: ReactNode
   backLink?: { href: string; label: string }
+  contentMaxWidthClassName?: string
 }) {
   return (
     <AuthShell
@@ -23,6 +25,7 @@ export function AuthPageFrame({
       description={description}
       footer={footer}
       backLink={backLink}
+      contentMaxWidthClassName={contentMaxWidthClassName}
     >
       {children}
     </AuthShell>

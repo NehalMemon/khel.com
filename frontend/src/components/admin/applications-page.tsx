@@ -2,8 +2,13 @@
 
 import { useMemo, useState } from "react"
 import {
+  Building2,
   Check,
   Clock,
+  ExternalLink,
+  Eye,
+  FileText,
+  ImageIcon,
   Loader2,
   Lock,
   Mail,
@@ -12,6 +17,7 @@ import {
   Phone,
   Search,
   ShieldCheck,
+  Tag,
   User,
   X,
 } from "lucide-react"
@@ -44,7 +50,7 @@ import {
   useUpdateVenueApplicationStatusMutation,
   useVenueApplications,
 } from "@/hooks/use-admin-data"
-import type { ApplicationStatus } from "@/lib/database.types"
+import type { ApplicationStatus, VenueApplicationRow } from "@/lib/database.types"
 import { formatDateTime, getErrorMessage } from "@/lib/utils"
 
 export function ApplicationsPage() {
@@ -58,6 +64,7 @@ export function ApplicationsPage() {
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null)
   const [selectedStatus, setSelectedStatus] = useState<ApplicationStatus | null>(null)
   const [adminNotes, setAdminNotes] = useState("")
+  const [detailApp, setDetailApp] = useState<VenueApplicationRow | null>(null)
 
   const applicationsQuery = useVenueApplications(
     statusFilter === "all" ? undefined : statusFilter,
@@ -87,8 +94,11 @@ export function ApplicationsPage() {
         app.applicant_name.toLowerCase().includes(query) ||
         app.email.toLowerCase().includes(query) ||
         app.phone.toLowerCase().includes(query) ||
+        (app.cnic ?? "").toLowerCase().includes(query) ||
         app.venue_name.toLowerCase().includes(query) ||
-        app.venue_address.toLowerCase().includes(query)
+        app.venue_address.toLowerCase().includes(query) ||
+        (app.city ?? "").toLowerCase().includes(query) ||
+        (app.primary_category ?? "").toLowerCase().includes(query)
       )
     })
   }, [applicationsQuery.data, search])
@@ -113,6 +123,7 @@ export function ApplicationsPage() {
       })
       setActionSuccess(`Application ${selectedStatus}.`)
       setNotesDialogOpen(false)
+      setDetailApp(null)
     } catch (err) {
       setActionError(getErrorMessage(err))
     } finally {
@@ -158,6 +169,7 @@ export function ApplicationsPage() {
       }
       setActionSuccess(result.message ?? "Application approved.")
       setNotesDialogOpen(false)
+      setDetailApp(null)
     } catch (err) {
       setActionError(getErrorMessage(err))
     } finally {
@@ -190,6 +202,10 @@ export function ApplicationsPage() {
     }
   }
 
+  const detailImages = Array.isArray(detailApp?.verification_images)
+    ? detailApp.verification_images.filter((url): url is string => typeof url === "string" && url.length > 0)
+    : []
+
   return (
     <div className="grid gap-6">
       {/* Page Header */}
@@ -202,7 +218,7 @@ export function ApplicationsPage() {
             Venue Applications
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Review partner requests and approve new venue owner registrations.
+            Review partner identity, verification photos, and approve new venue owner registrations.
           </p>
         </div>
 
@@ -248,7 +264,7 @@ export function ApplicationsPage() {
               <div className="relative min-w-[200px] flex-1 sm:w-64">
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  placeholder="Search applicants, venues..."
+                  placeholder="Search applicants, CNIC, city..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="h-9 pl-9 text-sm"
@@ -306,30 +322,38 @@ export function ApplicationsPage() {
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/30">
-                    <TableHead className="w-[200px]">Applicant</TableHead>
+                    <TableHead className="w-[210px]">Applicant</TableHead>
                     <TableHead className="w-[220px]">Contact Info</TableHead>
-                    <TableHead className="min-w-[240px]">Proposed Venue</TableHead>
+                    <TableHead className="min-w-[260px]">Proposed Venue</TableHead>
                     <TableHead className="w-[140px]">Submitted</TableHead>
                     <TableHead className="w-[120px]">Status</TableHead>
-                    {canManageApplications ? (
-                      <TableHead className="w-[180px] text-right">Actions</TableHead>
-                    ) : null}
+                    <TableHead className="w-[240px] text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filteredApplications.map((app) => {
                     const isProcessing = processingId === app.id
+                    const imageCount = Array.isArray(app.verification_images)
+                      ? app.verification_images.length
+                      : 0
                     return (
                       <TableRow key={app.id} className="transition-colors hover:bg-muted/20">
-                        {/* Applicant Name */}
+                        {/* Applicant Name & CNIC */}
                         <TableCell>
-                          <div className="flex items-center gap-2.5">
-                            <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                          <div className="flex items-start gap-2.5">
+                            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
                               <User className="size-4" />
                             </div>
-                            <span className="font-semibold text-foreground">
-                              {app.applicant_name}
-                            </span>
+                            <div className="grid gap-0.5">
+                              <span className="font-semibold text-foreground">
+                                {app.applicant_name}
+                              </span>
+                              {app.cnic ? (
+                                <span className="text-xs text-muted-foreground">
+                                  CNIC: {app.cnic}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
                         </TableCell>
 
@@ -349,16 +373,32 @@ export function ApplicationsPage() {
                           </div>
                         </TableCell>
 
-                        {/* Venue Name & Address */}
+                        {/* Venue Name, Category, City & Photos */}
                         <TableCell>
                           <div className="grid gap-1">
-                            <span className="font-semibold text-foreground">
-                              {app.venue_name}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-foreground">
+                                {app.venue_name}
+                              </span>
+                              {app.primary_category ? (
+                                <Badge variant="secondary" className="text-[10px]">
+                                  {app.primary_category}
+                                </Badge>
+                              ) : null}
+                            </div>
                             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                               <MapPin className="size-3 shrink-0 text-primary" />
-                              <span className="truncate">{app.venue_address}</span>
+                              <span className="truncate">
+                                {app.venue_address}
+                                {app.city ? `, ${app.city}` : ""}
+                              </span>
                             </span>
+                            {imageCount > 0 ? (
+                              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                                <ImageIcon className="size-3 shrink-0 text-primary" />
+                                {imageCount} verification {imageCount === 1 ? "photo" : "photos"}
+                              </span>
+                            ) : null}
                           </div>
                         </TableCell>
 
@@ -370,11 +410,21 @@ export function ApplicationsPage() {
                         {/* Status */}
                         <TableCell>{getStatusBadge(app.status)}</TableCell>
 
-                        {/* Actions (RAM Protected) */}
-                        {canManageApplications ? (
-                          <TableCell className="text-right">
-                            {app.status === "pending" ? (
-                              <div className="inline-flex items-center justify-end gap-1.5">
+                        {/* Actions (Inspect + RAM Protected Approve/Reject) */}
+                        <TableCell className="text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-8 px-2.5"
+                              onClick={() => setDetailApp(app)}
+                            >
+                              <Eye className="mr-1 size-3.5" />
+                              Inspect
+                            </Button>
+
+                            {canManageApplications && app.status === "pending" ? (
+                              <>
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -398,19 +448,18 @@ export function ApplicationsPage() {
                                   )}
                                   Approve
                                 </Button>
-                              </div>
-                            ) : (
-                              <div className="inline-flex items-center gap-2">
-                                {app.admin_notes ? (
-                                  <span className="text-xs text-muted-foreground max-w-[120px] truncate" title={app.admin_notes}>
-                                    <MessageSquare className="inline size-3 mr-1" />{app.admin_notes}
-                                  </span>
-                                ) : null}
-                                <span className="text-xs text-muted-foreground">Processed</span>
-                              </div>
-                            )}
-                          </TableCell>
-                        ) : null}
+                              </>
+                            ) : app.status !== "pending" && app.admin_notes ? (
+                              <span
+                                className="max-w-[120px] truncate text-xs text-muted-foreground"
+                                title={app.admin_notes}
+                              >
+                                <MessageSquare className="mr-1 inline size-3" />
+                                {app.admin_notes}
+                              </span>
+                            ) : null}
+                          </div>
+                        </TableCell>
                       </TableRow>
                     )
                   })}
@@ -421,6 +470,167 @@ export function ApplicationsPage() {
         </CardContent>
       </Card>
 
+      {/* Application Verification Inspection Dialog */}
+      <Dialog open={detailApp !== null} onOpenChange={(open) => !open && setDetailApp(null)}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          {detailApp ? (
+            <>
+              <DialogHeader>
+                <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+                  <DialogTitle className="flex items-center gap-2">
+                    <Building2 className="size-4 text-primary" />
+                    {detailApp.venue_name}
+                  </DialogTitle>
+                  {getStatusBadge(detailApp.status)}
+                </div>
+                <DialogDescription>
+                  Submitted {formatDateTime(detailApp.created_at)}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="grid gap-5 py-2 text-sm">
+                {/* Owner Identity */}
+                <section className="grid gap-2 rounded-xl border bg-muted/20 p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Owner Identity
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <span className="text-xs text-muted-foreground">Applicant Name</span>
+                      <p className="font-medium text-foreground">{detailApp.applicant_name}</p>
+                    </div>
+                    <div>
+                      <span className="text-xs text-muted-foreground">CNIC Number</span>
+                      <p className="font-mono font-medium text-foreground">
+                        {detailApp.cnic || "Not provided"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-xs text-muted-foreground">Email</span>
+                      <p className="font-medium text-foreground">{detailApp.email}</p>
+                    </div>
+                    <div>
+                      <span className="text-xs text-muted-foreground">Phone</span>
+                      <p className="font-medium text-foreground">{detailApp.phone}</p>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Venue Overview & Location */}
+                <section className="grid gap-3 rounded-xl border bg-muted/20 p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Venue Overview & Location
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Tag className="size-3" /> Primary Category
+                      </span>
+                      <p className="font-medium text-foreground">
+                        {detailApp.primary_category || "Not specified"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <MapPin className="size-3" /> City
+                      </span>
+                      <p className="font-medium text-foreground">
+                        {detailApp.city || "Not specified"}
+                      </p>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-xs text-muted-foreground">Street Address</span>
+                      <p className="font-medium text-foreground">{detailApp.venue_address}</p>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <FileText className="size-3" /> Description
+                      </span>
+                      <p className="mt-0.5 whitespace-pre-line text-foreground">
+                        {detailApp.description || "No description provided."}
+                      </p>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Verification Proof Photos */}
+                <section className="grid gap-3 rounded-xl border bg-muted/20 p-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Verification Photos ({detailImages.length})
+                    </p>
+                  </div>
+                  {detailImages.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      No verification photos were uploaded with this application.
+                    </p>
+                  ) : (
+                    <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                      {detailImages.map((url, index) => (
+                        <li key={url} className="group relative overflow-hidden rounded-lg border bg-background">
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block"
+                            title="Open full-size image"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={url}
+                              alt={`Verification photo ${index + 1}`}
+                              className="aspect-[4/3] w-full object-cover transition-transform group-hover:scale-105"
+                            />
+                            <span className="absolute right-1.5 top-1.5 rounded-full bg-background/85 p-1 text-foreground shadow-sm">
+                              <ExternalLink className="size-3" />
+                            </span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                {detailApp.admin_notes ? (
+                  <section className="rounded-xl border bg-muted/20 p-4">
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Admin Notes
+                    </p>
+                    <p className="mt-1 text-foreground">{detailApp.admin_notes}</p>
+                  </section>
+                ) : null}
+              </div>
+
+              <DialogFooter className="gap-2">
+                <Button variant="outline" onClick={() => setDetailApp(null)}>
+                  Close
+                </Button>
+                {canManageApplications && detailApp.status === "pending" ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      className="border-destructive/30 text-destructive hover:bg-destructive/10"
+                      onClick={() => handleUpdateStatus(detailApp.id, "rejected")}
+                    >
+                      <X className="mr-1 size-4" />
+                      Reject
+                    </Button>
+                    <Button
+                      className="bg-emerald-600 text-white hover:bg-emerald-700"
+                      onClick={() => handleApprove(detailApp.id)}
+                    >
+                      <Check className="mr-1 size-4" />
+                      Approve
+                    </Button>
+                  </>
+                ) : null}
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* Approve / Reject Notes Dialog */}
       <Dialog open={notesDialogOpen} onOpenChange={setNotesDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

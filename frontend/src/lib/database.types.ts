@@ -90,7 +90,7 @@ export type VenueTeamUpdate = Partial<Pick<VenueTeamInsert, "permissions">>
 export type VenueApplicationRow = Tables<"venue_applications">
 export type VenueApplicationInsert = TablesInsert<"venue_applications">
 export type VenueApplicationUpdate = Partial<
-  Pick<VenueApplicationInsert, "applicant_name" | "email" | "phone" | "venue_name" | "venue_address" | "status" | "admin_notes">
+  Pick<VenueApplicationInsert, "applicant_name" | "email" | "phone" | "venue_name" | "venue_address" | "primary_category" | "description" | "cnic" | "city" | "verification_images" | "status" | "admin_notes">
 >
 
 export type NotificationRow = Tables<"notifications">

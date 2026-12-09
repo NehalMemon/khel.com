@@ -1,148 +1,884 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import Link from "next/link"
-import { ArrowRight, CheckCircle2 } from "lucide-react"
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  CheckCircle2,
+  Gamepad2,
+  ImagePlus,
+  Layers,
+  LoaderCircle,
+  MapPin,
+  ShieldCheck,
+  Trophy,
+  User,
+  X,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Notice } from "@/components/app/notice"
 import { useSubmitVenueApplicationMutation } from "@/hooks/use-applications"
+import { uploadApplicationVerificationImage } from "@/lib/queries/applications"
 import {
+  cn,
   getErrorMessage,
   normalizePhone,
-  PHONE_PATTERN,
 } from "@/lib/utils"
 
-export function VenueApplicationForm() {
-  const [applicantName, setApplicantName] = useState("")
-  const [email, setEmail] = useState("")
-  const [phone, setPhone] = useState("")
-  const [venueName, setVenueName] = useState("")
-  const [venueAddress, setVenueAddress] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [submitted, setSubmitted] = useState(false)
-  const mutation = useSubmitVenueApplicationMutation()
-  const phoneInvalid = phone.trim().length > 0 && !PHONE_PATTERN.test(phone.replace(/[\s()-]/g, ""))
+type WizardStep = 1 | 2 | 3
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError(null)
-    const normalized = normalizePhone(phone)
-    if (!normalized) {
-      setError("Enter a valid Pakistani mobile number, such as 03001234567.")
-      return
+type WizardFormState = {
+  step: WizardStep
+  applicantName: string
+  email: string
+  phone: string
+  cnic: string
+  venueName: string
+  primaryCategory: string
+  description: string
+  city: string
+  venueAddress: string
+  verificationImages: string[]
+}
+
+type FieldKey =
+  | "applicantName"
+  | "email"
+  | "phone"
+  | "cnic"
+  | "venueName"
+  | "primaryCategory"
+  | "description"
+  | "city"
+  | "venueAddress"
+  | "verificationImages"
+
+type FieldErrors = Partial<Record<FieldKey, string>>
+
+const DRAFT_STORAGE_KEY = "khel_partner_application_draft_v1"
+const MIN_DESCRIPTION_LENGTH = 20
+const MAX_DESCRIPTION_LENGTH = 500
+const MIN_VERIFICATION_IMAGES = 1
+const MAX_VERIFICATION_IMAGES = 5
+
+const INITIAL_STATE: WizardFormState = {
+  step: 1,
+  applicantName: "",
+  email: "",
+  phone: "",
+  cnic: "",
+  venueName: "",
+  primaryCategory: "",
+  description: "",
+  city: "",
+  venueAddress: "",
+  verificationImages: [],
+}
+
+const STEPS: ReadonlyArray<{ step: WizardStep; title: string; subtitle: string; icon: typeof User }> = [
+  { step: 1, title: "Owner Identity", subtitle: "Contact & CNIC", icon: User },
+  { step: 2, title: "Venue Overview", subtitle: "Sport & summary", icon: Building2 },
+  { step: 3, title: "Location & Proof", subtitle: "Address & photos", icon: MapPin },
+]
+
+const CATEGORY_OPTIONS: ReadonlyArray<{
+  value: string
+  label: string
+  hint: string
+  icon: typeof Trophy
+}> = [
+  { value: "Futsal / Football", label: "Futsal / Football", hint: "Turf pitches & arenas", icon: Trophy },
+  { value: "Cricket", label: "Cricket", hint: "Indoor nets & box cricket", icon: Trophy },
+  { value: "Padel / Tennis", label: "Padel / Tennis", hint: "Enclosed & clay courts", icon: Layers },
+  { value: "Gaming Zone / Esports", label: "Gaming Zone / Esports", hint: "PCs, consoles & VIP rooms", icon: Gamepad2 },
+  { value: "Badminton", label: "Badminton", hint: "Wooden & synthetic courts", icon: Layers },
+  { value: "Multi-Sport", label: "Multi-Sport", hint: "Combined indoor facilities", icon: Building2 },
+]
+
+const PAKISTAN_CITIES = [
+  "Karachi",
+  "Lahore",
+  "Islamabad",
+  "Rawalpindi",
+  "Faisalabad",
+  "Multan",
+  "Peshawar",
+  "Quetta",
+  "Sialkot",
+  "Hyderabad",
+  "Gujranwala",
+  "Abbottabad",
+] as const
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const CNIC_PATTERN = /^\d{5}-\d{7}-\d$/
+
+function formatCnicInput(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 13)
+  if (digits.length <= 5) return digits
+  if (digits.length <= 12) return `${digits.slice(0, 5)}-${digits.slice(5)}`
+  return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`
+}
+
+function validateStageFields(stage: WizardStep, state: WizardFormState): FieldErrors {
+  const errors: FieldErrors = {}
+
+  if (stage === 1) {
+    if (state.applicantName.trim().length < 3) {
+      errors.applicantName = "Enter your full name (at least 3 characters)."
     }
+    if (!EMAIL_PATTERN.test(state.email.trim())) {
+      errors.email = "Enter a valid email address."
+    }
+    if (!normalizePhone(state.phone)) {
+      errors.phone = "Enter a valid Pakistani mobile number (e.g. 0300-1234567 or +923001234567)."
+    }
+    if (!CNIC_PATTERN.test(state.cnic.trim())) {
+      errors.cnic = "Enter a valid 13-digit CNIC (XXXXX-XXXXXXX-X)."
+    }
+    return errors
+  }
+
+  if (stage === 2) {
+    if (state.venueName.trim().length < 3) {
+      errors.venueName = "Enter your venue name (at least 3 characters)."
+    }
+    if (!state.primaryCategory.trim()) {
+      errors.primaryCategory = "Select the primary category for your venue."
+    }
+    const descLen = state.description.trim().length
+    if (descLen < MIN_DESCRIPTION_LENGTH || descLen > MAX_DESCRIPTION_LENGTH) {
+      errors.description = `Describe your facilities in ${MIN_DESCRIPTION_LENGTH}–${MAX_DESCRIPTION_LENGTH} characters.`
+    }
+    return errors
+  }
+
+  if (!state.city.trim()) {
+    errors.city = "Select the city where your venue is located."
+  }
+  if (state.venueAddress.trim().length < 5) {
+    errors.venueAddress = "Enter your complete street and area address."
+  }
+  if (state.verificationImages.length < MIN_VERIFICATION_IMAGES) {
+    errors.verificationImages = "Upload at least 1 photo of your venue exterior or courts."
+  }
+  return errors
+}
+
+function loadSavedDraft(): WizardFormState | null {
+  try {
+    const saved = window.sessionStorage.getItem(DRAFT_STORAGE_KEY)
+    if (!saved) return null
+    const parsed = JSON.parse(saved) as Partial<WizardFormState>
+    const step: WizardStep =
+      parsed.step === 1 || parsed.step === 2 || parsed.step === 3 ? parsed.step : 1
+    return {
+      step,
+      applicantName: typeof parsed.applicantName === "string" ? parsed.applicantName : "",
+      email: typeof parsed.email === "string" ? parsed.email : "",
+      phone: typeof parsed.phone === "string" ? parsed.phone : "",
+      cnic: typeof parsed.cnic === "string" ? formatCnicInput(parsed.cnic) : "",
+      venueName: typeof parsed.venueName === "string" ? parsed.venueName : "",
+      primaryCategory: typeof parsed.primaryCategory === "string" ? parsed.primaryCategory : "",
+      description: typeof parsed.description === "string" ? parsed.description : "",
+      city: typeof parsed.city === "string" ? parsed.city : "",
+      venueAddress: typeof parsed.venueAddress === "string" ? parsed.venueAddress : "",
+      verificationImages: Array.isArray(parsed.verificationImages)
+        ? parsed.verificationImages.filter((u): u is string => typeof u === "string" && u.length > 0)
+        : [],
+    }
+  } catch {
+    return null
+  }
+}
+
+export function VenueApplicationForm() {
+  const [form, setForm] = useState<WizardFormState>(INITIAL_STATE)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [uploadStatus, setUploadStatus] = useState<{ current: number; total: number } | null>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [submittedVenueName, setSubmittedVenueName] = useState<string | null>(null)
+
+  const hydratedRef = useRef(false)
+  const submittingRef = useRef(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const mutation = useSubmitVenueApplicationMutation()
+  const isUploading = uploadStatus !== null
+  const isSubmitting = mutation.isPending
+
+  // Restore draft from sessionStorage asynchronously after hydration so SSR matches client HTML.
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      const draft = loadSavedDraft()
+      hydratedRef.current = true
+      if (draft) {
+        setForm(draft)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  // Persist wizard progress to sessionStorage while active.
+  useEffect(() => {
+    if (!hydratedRef.current || submittedVenueName !== null) return
     try {
-      await mutation.mutateAsync({
-        applicant_name: applicantName.trim(),
-        email: email.trim(),
-        phone: normalized,
-        venue_name: venueName.trim(),
-        venue_address: venueAddress.trim(),
+      window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(form))
+    } catch {
+      // Ignore storage quota / private mode failures.
+    }
+  }, [form, submittedVenueName])
+
+  function updateField<K extends keyof WizardFormState>(key: K, value: WizardFormState[K]) {
+    setForm((current) => ({ ...current, [key]: value }))
+    setSubmitError(null)
+    if (key in fieldErrors) {
+      setFieldErrors((current) => {
+        const next = { ...current }
+        delete next[key as FieldKey]
+        return next
       })
-      setSubmitted(true)
-    } catch (caught) {
-      setError(getErrorMessage(caught))
     }
   }
 
-  if (submitted) {
+  function validateSingleField(stage: WizardStep, key: FieldKey, nextState: WizardFormState) {
+    const errors = validateStageFields(stage, nextState)
+    setFieldErrors((current) => {
+      const next = { ...current }
+      if (errors[key]) next[key] = errors[key]
+      else delete next[key]
+      return next
+    })
+  }
+
+  function handleNext() {
+    setSubmitError(null)
+    const errors = validateStageFields(form.step, form)
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors((current) => ({ ...current, ...errors }))
+      return
+    }
+    setForm((current) => ({
+      ...current,
+      step: current.step === 1 ? 2 : 3,
+    }))
+  }
+
+  function handleBack() {
+    setSubmitError(null)
+    setFieldErrors({})
+    setForm((current) => ({
+      ...current,
+      step: current.step === 3 ? 2 : 1,
+    }))
+  }
+
+  function jumpToStep(target: WizardStep) {
+    if (target >= form.step || isSubmitting || isUploading) return
+    setSubmitError(null)
+    setFieldErrors({})
+    setForm((current) => ({ ...current, step: target }))
+  }
+
+  async function handleFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ""
+    if (files.length === 0) return
+
+    setUploadError(null)
+    const remainingSlots = MAX_VERIFICATION_IMAGES - form.verificationImages.length
+    if (remainingSlots <= 0) {
+      setUploadError(`Maximum ${MAX_VERIFICATION_IMAGES} verification photos allowed.`)
+      return
+    }
+
+    const batch = files.slice(0, remainingSlots)
+    const uploaded: string[] = []
+
+    try {
+      for (let index = 0; index < batch.length; index++) {
+        setUploadStatus({ current: index + 1, total: batch.length })
+        const result = await uploadApplicationVerificationImage(batch[index])
+        uploaded.push(result.secure_url)
+      }
+    } catch (caught) {
+      setUploadError(getErrorMessage(caught))
+    } finally {
+      if (uploaded.length > 0) {
+        setForm((current) => ({
+          ...current,
+          verificationImages: [...current.verificationImages, ...uploaded],
+        }))
+        setFieldErrors((current) => {
+          const next = { ...current }
+          delete next.verificationImages
+          return next
+        })
+      }
+      setUploadStatus(null)
+    }
+  }
+
+  function removeImage(index: number) {
+    setForm((current) => ({
+      ...current,
+      verificationImages: current.verificationImages.filter((_, idx) => idx !== index),
+    }))
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    if (form.step < 3) {
+      handleNext()
+      return
+    }
+
+    if (submittingRef.current || isSubmitting || isUploading) return
+
+    setSubmitError(null)
+
+    for (const stage of [1, 2, 3] as const) {
+      const stageErrors = validateStageFields(stage, form)
+      if (Object.keys(stageErrors).length > 0) {
+        setFieldErrors(stageErrors)
+        setForm((current) => ({ ...current, step: stage }))
+        return
+      }
+    }
+
+    const normalizedPhone = normalizePhone(form.phone)
+    if (!normalizedPhone) {
+      setFieldErrors({ phone: "Enter a valid Pakistani mobile number." })
+      setForm((current) => ({ ...current, step: 1 }))
+      return
+    }
+
+    submittingRef.current = true
+    try {
+      const submittedName = form.venueName.trim()
+      await mutation.mutateAsync({
+        applicant_name: form.applicantName.trim(),
+        email: form.email.trim(),
+        phone: normalizedPhone,
+        cnic: form.cnic.trim(),
+        venue_name: submittedName,
+        primary_category: form.primaryCategory.trim(),
+        description: form.description.trim(),
+        city: form.city.trim(),
+        venue_address: form.venueAddress.trim(),
+        verification_images: form.verificationImages,
+      })
+      try {
+        window.sessionStorage.removeItem(DRAFT_STORAGE_KEY)
+      } catch {
+        // Ignore storage errors on clear.
+      }
+      setSubmittedVenueName(submittedName)
+    } catch (caught) {
+      setSubmitError(getErrorMessage(caught))
+    } finally {
+      submittingRef.current = false
+    }
+  }
+
+  if (submittedVenueName !== null) {
     return (
-      <div className="grid gap-5 text-center">
-        <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-          <CheckCircle2 className="size-6" />
+      <div className="grid gap-5 py-2 text-center">
+        <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground shadow-sm">
+          <CheckCircle2 className="size-7" />
         </div>
-        <div>
-          <h2 className="text-xl font-bold">Application received!</h2>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Our team will review your venue details. Look out for an invitation email
-            once your application is approved.
+        <div className="grid gap-2">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
+            Application Submitted
+          </p>
+          <h2 className="text-2xl font-black tracking-tight text-foreground">
+            {submittedVenueName} is under review
+          </h2>
+          <p className="text-sm leading-6 text-muted-foreground">
+            Thank you for applying to partner with khel.com. Verification typically takes{" "}
+            <span className="font-semibold text-foreground">24–48 hours</span>. Once approved, we
+            will send your partner portal invitation link to{" "}
+            <span className="font-medium text-foreground">{form.email}</span>.
           </p>
         </div>
-        <Button variant="outline" asChild>
-          <Link href="/partner">Back to partner overview</Link>
-        </Button>
+        <div className="grid gap-2.5 pt-2 sm:grid-cols-2">
+          <Button asChild size="lg">
+            <Link href="/">Back to home</Link>
+          </Button>
+          <Button variant="outline" size="lg" asChild>
+            <Link href="/partner">Partner overview</Link>
+          </Button>
+        </div>
       </div>
     )
   }
 
+  const descriptionLength = form.description.trim().length
+
   return (
-    <form className="grid gap-5" onSubmit={handleSubmit}>
-      {error ? (
+    <form className="grid gap-6" onSubmit={handleSubmit} noValidate>
+      {/* 3-Stage Progress Stepper */}
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+          <span>Step {form.step} of 3</span>
+          <span>{STEPS[form.step - 1].title}</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-primary transition-all duration-300"
+            style={{ width: `${(form.step / 3) * 100}%` }}
+          />
+        </div>
+        <nav aria-label="Registration stages" className="grid grid-cols-3 gap-2">
+          {STEPS.map((item) => {
+            const Icon = item.icon
+            const active = form.step === item.step
+            const completed = form.step > item.step
+            return (
+              <button
+                key={item.step}
+                type="button"
+                onClick={() => jumpToStep(item.step)}
+                disabled={!completed}
+                aria-current={active ? "step" : undefined}
+                className={cn(
+                  "flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all",
+                  active
+                    ? "border-primary bg-primary/8 text-foreground shadow-xs"
+                    : completed
+                      ? "cursor-pointer border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400"
+                      : "cursor-default border-border bg-muted/30 text-muted-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                    active
+                      ? "bg-primary text-primary-foreground"
+                      : completed
+                        ? "bg-emerald-600 text-white"
+                        : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {completed ? <Check className="size-3.5" /> : <Icon className="size-3.5" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-semibold">
+                    {item.step}. {item.title}
+                  </span>
+                  <span className="hidden truncate text-[11px] opacity-75 sm:block">
+                    {item.subtitle}
+                  </span>
+                </span>
+              </button>
+            )
+          })}
+        </nav>
+      </div>
+
+      {submitError ? (
         <Notice tone="error" title="Could not submit application">
-          {error}
+          {submitError}
         </Notice>
       ) : null}
-      <div className="grid gap-2">
-        <Label htmlFor="applicantName">Your full name</Label>
-        <Input
-          id="applicantName"
-          autoComplete="name"
-          placeholder="e.g. Ahmed Khan"
-          value={applicantName}
-          onChange={(event) => setApplicantName(event.target.value)}
-          required
-          className="h-11"
-        />
+
+      {/* Stage 1: Owner Identity */}
+      {form.step === 1 ? (
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor="applicantName">Full name</Label>
+            <Input
+              id="applicantName"
+              autoComplete="name"
+              placeholder="e.g. Ahmed Khan"
+              value={form.applicantName}
+              onChange={(event) => updateField("applicantName", event.target.value)}
+              onBlur={() => validateSingleField(1, "applicantName", form)}
+              aria-invalid={Boolean(fieldErrors.applicantName)}
+              aria-describedby={fieldErrors.applicantName ? "applicantName-error" : undefined}
+              className="h-11"
+            />
+            {fieldErrors.applicantName ? (
+              <p id="applicantName-error" className="text-xs text-destructive">
+                {fieldErrors.applicantName}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2">
+            <Label htmlFor="email">Email address</Label>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              placeholder="owner@yourvenue.pk"
+              value={form.email}
+              onChange={(event) => updateField("email", event.target.value)}
+              onBlur={() => validateSingleField(1, "email", form)}
+              aria-invalid={Boolean(fieldErrors.email)}
+              aria-describedby={fieldErrors.email ? "email-error" : undefined}
+              className="h-11"
+            />
+            {fieldErrors.email ? (
+              <p id="email-error" className="text-xs text-destructive">
+                {fieldErrors.email}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <Label htmlFor="phone">Mobile number</Label>
+              <Input
+                id="phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="0300-1234567"
+                value={form.phone}
+                onChange={(event) => updateField("phone", event.target.value)}
+                onBlur={() => validateSingleField(1, "phone", form)}
+                aria-invalid={Boolean(fieldErrors.phone)}
+                aria-describedby={fieldErrors.phone ? "phone-error" : undefined}
+                className="h-11"
+              />
+              {fieldErrors.phone ? (
+                <p id="phone-error" className="text-xs text-destructive">
+                  {fieldErrors.phone}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="cnic">CNIC number</Label>
+              <Input
+                id="cnic"
+                inputMode="numeric"
+                placeholder="42101-1234567-1"
+                value={form.cnic}
+                onChange={(event) => updateField("cnic", formatCnicInput(event.target.value))}
+                onBlur={() => validateSingleField(1, "cnic", form)}
+                aria-invalid={Boolean(fieldErrors.cnic)}
+                aria-describedby={fieldErrors.cnic ? "cnic-error" : "cnic-hint"}
+                className="h-11 font-mono"
+              />
+              {fieldErrors.cnic ? (
+                <p id="cnic-error" className="text-xs text-destructive">
+                  {fieldErrors.cnic}
+                </p>
+              ) : (
+                <p id="cnic-hint" className="text-xs text-muted-foreground">
+                  13 digits, auto-formatted as XXXXX-XXXXXXX-X.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Stage 2: Venue Overview */}
+      {form.step === 2 ? (
+        <div className="grid gap-5">
+          <div className="grid gap-2">
+            <Label htmlFor="venueName">Venue name</Label>
+            <Input
+              id="venueName"
+              placeholder="e.g. Bahadurabad Futsal Arena"
+              value={form.venueName}
+              onChange={(event) => updateField("venueName", event.target.value)}
+              onBlur={() => validateSingleField(2, "venueName", form)}
+              aria-invalid={Boolean(fieldErrors.venueName)}
+              aria-describedby={fieldErrors.venueName ? "venueName-error" : undefined}
+              className="h-11"
+            />
+            {fieldErrors.venueName ? (
+              <p id="venueName-error" className="text-xs text-destructive">
+                {fieldErrors.venueName}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2">
+            <Label id="primaryCategory-label">Primary category</Label>
+            <div
+              role="radiogroup"
+              aria-labelledby="primaryCategory-label"
+              className="grid grid-cols-2 gap-2.5"
+            >
+              {CATEGORY_OPTIONS.map((option) => {
+                const Icon = option.icon
+                const selected = form.primaryCategory === option.value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => updateField("primaryCategory", option.value)}
+                    className={cn(
+                      "flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all",
+                      selected
+                        ? "border-primary bg-primary/10 ring-2 ring-primary/20"
+                        : "border-border bg-background hover:border-primary/40 hover:bg-muted/40",
+                    )}
+                  >
+                    <Icon
+                      className={cn(
+                        "mt-0.5 size-4 shrink-0",
+                        selected ? "text-primary" : "text-muted-foreground",
+                      )}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold text-foreground">
+                        {option.label}
+                      </span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {option.hint}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            {fieldErrors.primaryCategory ? (
+              <p className="text-xs text-destructive">{fieldErrors.primaryCategory}</p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="description">Facilities summary</Label>
+              <span
+                className={cn(
+                  "text-xs tabular-nums",
+                  descriptionLength > MAX_DESCRIPTION_LENGTH ||
+                    (descriptionLength > 0 && descriptionLength < MIN_DESCRIPTION_LENGTH)
+                    ? "text-destructive"
+                    : "text-muted-foreground",
+                )}
+              >
+                {descriptionLength}/{MAX_DESCRIPTION_LENGTH}
+              </span>
+            </div>
+            <Textarea
+              id="description"
+              placeholder="Briefly describe your courts, turf/surface, gaming setups, lighting, and parking."
+              value={form.description}
+              maxLength={MAX_DESCRIPTION_LENGTH}
+              onChange={(event) => updateField("description", event.target.value)}
+              onBlur={() => validateSingleField(2, "description", form)}
+              aria-invalid={Boolean(fieldErrors.description)}
+              aria-describedby={fieldErrors.description ? "description-error" : "description-hint"}
+              rows={4}
+            />
+            {fieldErrors.description ? (
+              <p id="description-error" className="text-xs text-destructive">
+                {fieldErrors.description}
+              </p>
+            ) : (
+              <p id="description-hint" className="text-xs text-muted-foreground">
+                Minimum {MIN_DESCRIPTION_LENGTH} characters. Pre-fills your draft venue profile.
+              </p>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Stage 3: Location & Proof */}
+      {form.step === 3 ? (
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor="city">City</Label>
+            <Select
+              value={form.city}
+              onValueChange={(value) => updateField("city", value)}
+            >
+              <SelectTrigger
+                id="city"
+                className="h-11 w-full"
+                aria-invalid={Boolean(fieldErrors.city)}
+              >
+                <SelectValue placeholder="Select your city" />
+              </SelectTrigger>
+              <SelectContent>
+                {PAKISTAN_CITIES.map((cityName) => (
+                  <SelectItem key={cityName} value={cityName}>
+                    {cityName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {fieldErrors.city ? (
+              <p className="text-xs text-destructive">{fieldErrors.city}</p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2">
+            <Label htmlFor="venueAddress">Street & area address</Label>
+            <Input
+              id="venueAddress"
+              placeholder="e.g. Plot 12, Block B, Bahadurabad"
+              value={form.venueAddress}
+              onChange={(event) => updateField("venueAddress", event.target.value)}
+              onBlur={() => validateSingleField(3, "venueAddress", form)}
+              aria-invalid={Boolean(fieldErrors.venueAddress)}
+              aria-describedby={fieldErrors.venueAddress ? "venueAddress-error" : undefined}
+              className="h-11"
+            />
+            {fieldErrors.venueAddress ? (
+              <p id="venueAddress-error" className="text-xs text-destructive">
+                {fieldErrors.venueAddress}
+              </p>
+            ) : null}
+          </div>
+
+          <div
+            className={cn(
+              "grid gap-3 rounded-2xl border p-4",
+              fieldErrors.verificationImages ? "border-destructive/60 bg-destructive/5" : "",
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <Label htmlFor="verificationImages" className="flex items-center gap-1.5">
+                  <ShieldCheck className="size-4 text-primary" />
+                  Verification photos ({form.verificationImages.length}/{MAX_VERIFICATION_IMAGES})
+                </Label>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Upload 1–5 clear photos of your entrance, signage, or courts/rigs.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isUploading || form.verificationImages.length >= MAX_VERIFICATION_IMAGES}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {isUploading ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <ImagePlus />
+                )}
+                {uploadStatus
+                  ? `Uploading ${uploadStatus.current}/${uploadStatus.total}…`
+                  : "Upload photos"}
+              </Button>
+              <input
+                ref={fileInputRef}
+                id="verificationImages"
+                type="file"
+                accept="image/*"
+                multiple
+                className="sr-only"
+                onChange={handleFiles}
+              />
+            </div>
+
+            {uploadError ? (
+              <Notice tone="warning" title="Upload failed">
+                {uploadError}
+              </Notice>
+            ) : null}
+
+            {fieldErrors.verificationImages ? (
+              <p className="text-xs text-destructive">{fieldErrors.verificationImages}</p>
+            ) : null}
+
+            {form.verificationImages.length === 0 ? (
+              <div className="rounded-xl border border-dashed bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
+                No verification photos uploaded yet. At least 1 photo is required for admin review.
+              </div>
+            ) : (
+              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {form.verificationImages.map((url, index) => (
+                  <li key={url} className="group relative overflow-hidden rounded-xl border bg-muted/20">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={url}
+                      alt={`Venue verification proof ${index + 1}`}
+                      className="aspect-[4/3] w-full object-cover"
+                    />
+                    <span className="absolute left-1.5 top-1.5 rounded-md bg-foreground/75 px-1.5 py-0.5 text-[10px] font-semibold text-background">
+                      #{index + 1}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove verification photo ${index + 1}`}
+                      onClick={() => removeImage(index)}
+                      className="absolute right-1.5 top-1.5 rounded-full bg-foreground/80 p-1 text-background transition-opacity hover:bg-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Footer Navigation */}
+      <div className="flex items-center justify-between gap-3 border-t pt-4">
+        {form.step > 1 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            onClick={handleBack}
+            disabled={isSubmitting || isUploading}
+          >
+            <ArrowLeft />
+            Back
+          </Button>
+        ) : (
+          <div />
+        )}
+
+        {form.step < 3 ? (
+          <Button type="button" size="lg" onClick={handleNext}>
+            Next
+            <ArrowRight />
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size="lg"
+            disabled={isSubmitting || isUploading}
+          >
+            {isSubmitting ? (
+              <>
+                <LoaderCircle className="animate-spin" />
+                Submitting…
+              </>
+            ) : (
+              <>
+                Submit Application
+                <ArrowRight />
+              </>
+            )}
+          </Button>
+        )}
       </div>
-      <div className="grid gap-2">
-        <Label htmlFor="email">Email address</Label>
-        <Input
-          id="email"
-          type="email"
-          autoComplete="email"
-          placeholder="you@example.com"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          required
-          className="h-11"
-        />
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor="phone">Mobile number</Label>
-        <Input
-          id="phone"
-          type="tel"
-          inputMode="tel"
-          autoComplete="tel"
-          placeholder="0300 1234567"
-          value={phone}
-          onChange={(event) => setPhone(event.target.value)}
-          aria-invalid={phoneInvalid}
-          required
-          className="h-11"
-        />
-        {phoneInvalid ? (
-          <p className="text-xs text-destructive">Enter a valid Pakistani mobile number.</p>
-        ) : null}
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor="venueName">Venue name</Label>
-        <Input
-          id="venueName"
-          placeholder="e.g. City Sports Arena"
-          value={venueName}
-          onChange={(event) => setVenueName(event.target.value)}
-          required
-          className="h-11"
-        />
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor="venueAddress">Venue address</Label>
-        <Input
-          id="venueAddress"
-          placeholder="Street, area, Karachi"
-          value={venueAddress}
-          onChange={(event) => setVenueAddress(event.target.value)}
-          required
-          className="h-11"
-        />
-      </div>
-      <Button type="submit" size="lg" className="mt-1 w-full" disabled={mutation.isPending}>
-        {mutation.isPending ? "Submitting…" : "Submit application"}
-        {!mutation.isPending ? <ArrowRight /> : null}
-      </Button>
     </form>
   )
 }

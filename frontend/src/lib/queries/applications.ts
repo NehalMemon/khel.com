@@ -1,17 +1,37 @@
 import type { VenueApplicationInsert, VenueApplicationRow } from "@/lib/database.types"
+import { uploadImageToCloudinary, type UploadResult } from "@/lib/queries/partner"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
 
-/** The public apply form only collects these columns; the rest are backend-owned. */
+/** The public apply form collects these columns; `status` and `admin_notes` are backend-owned. */
 export type VenueApplicationValues = Pick<
   VenueApplicationInsert,
-  "applicant_name" | "email" | "phone" | "venue_name" | "venue_address"
+  | "applicant_name"
+  | "email"
+  | "phone"
+  | "cnic"
+  | "venue_name"
+  | "primary_category"
+  | "description"
+  | "venue_address"
+  | "city"
+  | "verification_images"
 >
 
 const applicationFields =
-  "id, applicant_name, email, phone, venue_name, venue_address, status, admin_notes, created_at, updated_at"
+  "id, applicant_name, email, phone, cnic, venue_name, primary_category, description, venue_address, city, verification_images, status, admin_notes, created_at, updated_at"
+
+const VERIFICATION_IMAGE_FOLDER = "venue-verification"
 
 function handleError(error: { message: string } | null): void {
   if (error) throw new Error(error.message)
+}
+
+/**
+ * Reuses the existing Cloudinary signed upload pipeline (`sign-cloudinary-upload`
+ * Edge Function) for partner verification photos during onboarding.
+ */
+export function uploadApplicationVerificationImage(file: File): Promise<UploadResult> {
+  return uploadImageToCloudinary(file, VERIFICATION_IMAGE_FOLDER)
 }
 
 /**
