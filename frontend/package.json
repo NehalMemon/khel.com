@@ -8,6 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "test": "npm run test:integration",
+    "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.ts",
     "gen:types": "node -e \"const { execSync } = require('child_process'), fs = require('fs'); fs.writeFileSync('src/types/database.types.ts', execSync('supabase gen types typescript --local', { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['inherit', 'pipe', 'inherit'] }), 'utf8');\""
   },
   "dependencies": {

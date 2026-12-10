@@ -1,0 +1,10 @@
+{
+  "name": "khel-com",
+  "private": true,
+  "scripts": {
+    "test": "npm --prefix frontend test",
+    "test:integration": "npm --prefix frontend run test:integration",
+    "typecheck": "npm --prefix frontend run typecheck",
+    "lint": "npm --prefix frontend run lint"
+  }
+}
