@@ -6,6 +6,7 @@ import type {
   ResourceInsert,
   ResourceUpdate,
   VenueUpdate,
+  WeeklyOperatingHours,
 } from "@/lib/database.types"
 import {
   cancelBookingByVenue,
@@ -22,10 +23,12 @@ import {
   inviteTeamMember,
   markBookingCompleted,
   markBookingNoShow,
+  publishVenue,
   setOwnerSlotStatus,
   submitVenueForReview,
   updateResource,
   updateVenue,
+  updateVenueOperatingHours,
   uploadImageToCloudinary,
   type OwnerSlotStatus,
   type InviteTeamMemberValues,
@@ -136,6 +139,32 @@ export function useSubmitVenueMutation() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (venueId: string) => submitVenueForReview(venueId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner"] })
+    },
+  })
+}
+
+export function useUpdateVenueOperatingHoursMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      venueId,
+      operatingHours,
+    }: {
+      venueId: string
+      operatingHours: WeeklyOperatingHours
+    }) => updateVenueOperatingHours(venueId, operatingHours),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner"] })
+    },
+  })
+}
+
+export function usePublishVenueMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (venueId: string) => publishVenue(venueId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["partner"] })
     },

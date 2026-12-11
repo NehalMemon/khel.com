@@ -94,6 +94,31 @@ function readMetadata(resource: ResourceRow): { capacity?: number; booking_model
  * affordance — existing metadata is still displayed so nothing silently
  * disappears if a venue is downgraded.
  */
+function buildResourceTree(resources: ResourceRow[]): {
+  roots: ResourceRow[]
+  childrenByParent: Map<string, ResourceRow[]>
+} {
+  const childrenByParent = new Map<string, ResourceRow[]>()
+  const roots: ResourceRow[] = []
+  for (const resource of resources) {
+    if (resource.parent_id) {
+      const bucket = childrenByParent.get(resource.parent_id) ?? []
+      bucket.push(resource)
+      childrenByParent.set(resource.parent_id, bucket)
+    } else {
+      roots.push(resource)
+    }
+  }
+  const ids = new Set(resources.map((resource) => resource.id))
+  for (const resource of resources) {
+    if (resource.parent_id && !ids.has(resource.parent_id)) roots.push(resource)
+  }
+  const byName = (a: ResourceRow, b: ResourceRow) => a.name.localeCompare(b.name)
+  roots.sort(byName)
+  for (const bucket of childrenByParent.values()) bucket.sort(byName)
+  return { roots, childrenByParent }
+}
+
 export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
   const [venueId, setVenueId] = useState(venues[0]?.id ?? "")
   const [editor, setEditor] = useState<EditorState | null>(null)
@@ -111,30 +136,10 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
   )
   const pro = isProVenue(venue?.subscription_tier)
 
-  const { roots, childrenByParent } = useMemo(() => {
-    const resources = venue?.resources ?? []
-    const childrenByParent = new Map<string, ResourceRow[]>()
-    const roots: ResourceRow[] = []
-    for (const resource of resources) {
-      if (resource.parent_id) {
-        const bucket = childrenByParent.get(resource.parent_id) ?? []
-        bucket.push(resource)
-        childrenByParent.set(resource.parent_id, bucket)
-      } else {
-        roots.push(resource)
-      }
-    }
-    // Guard against orphans: a child whose parent is outside this venue would
-    // otherwise vanish from the tree entirely.
-    const ids = new Set(resources.map((resource) => resource.id))
-    for (const resource of resources) {
-      if (resource.parent_id && !ids.has(resource.parent_id)) roots.push(resource)
-    }
-    const byName = (a: ResourceRow, b: ResourceRow) => a.name.localeCompare(b.name)
-    roots.sort(byName)
-    for (const bucket of childrenByParent.values()) bucket.sort(byName)
-    return { roots, childrenByParent }
-  }, [venue])
+  const { roots, childrenByParent } = useMemo(
+    () => buildResourceTree(venue?.resources ?? []),
+    [venue],
+  )
 
   const roomOptions = roots
   const categoryOptions = Array.from(
@@ -187,15 +192,10 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
       return
     }
 
-    // Only assemble Pro fields when the venue is entitled, so a stale form value
-    // can never write metadata a downgraded venue is not paying for.
-    let metadata: Json | undefined
-    if (pro) {
-      const capacity = Number(editor.capacity)
-      metadata = {
-        ...(Number.isFinite(capacity) && editor.capacity.trim() ? { capacity } : {}),
-        ...(editor.bookingModel.trim() ? { booking_model: editor.bookingModel.trim() } : {}),
-      }
+    const capacity = Number(editor.capacity)
+    const metadata: Json = {
+      ...(Number.isFinite(capacity) && capacity > 0 && editor.capacity.trim() ? { capacity } : {}),
+      ...(pro && editor.bookingModel.trim() ? { booking_model: editor.bookingModel.trim() } : {}),
     }
 
     const parentId = editor.mode === "room" ? null : editor.parentId || null
@@ -208,7 +208,7 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
             category: editor.category.trim(),
             hourly_rate: rate,
             parent_id: parentId,
-            ...(pro ? { metadata } : {}),
+            metadata,
           },
         })
         setNotice(`${editor.name.trim()} updated.`)
@@ -219,7 +219,7 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
           category: editor.category.trim(),
           hourly_rate: rate,
           parent_id: parentId,
-          ...(pro ? { metadata } : {}),
+          metadata,
         })
         setNotice(
           editor.mode === "room"
@@ -506,7 +506,6 @@ function ResourceEditorCard({
                   value={editor.capacity}
                   onChange={(event) => onChange({ ...editor, capacity: event.target.value })}
                   placeholder="4"
-                  disabled={!pro}
                   className="h-11"
                 />
               </div>
