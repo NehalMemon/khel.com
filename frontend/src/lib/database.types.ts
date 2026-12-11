@@ -35,7 +35,38 @@ export type ProfilePrivilegedUpdate = Partial<Pick<ProfileInsert, "name" | "emai
 export type VenueRow = Tables<"venues">
 export type VenueInsert = TablesInsert<"venues">
 export type VenueRecordUpdate = Partial<Omit<VenueInsert, "owner_id">>
-export type VenueUpdate = Partial<Pick<VenueInsert, "name" | "slug" | "description" | "address" | "coordinates" | "area_id" | "amenities">>
+export type VenueUpdate = Partial<
+  Pick<
+    VenueInsert,
+    | "name"
+    | "slug"
+    | "description"
+    | "address"
+    | "coordinates"
+    | "area_id"
+    | "amenities"
+    | "operating_hours"
+  >
+>
+
+export const WEEKDAYS = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const
+
+export type DayOfWeek = (typeof WEEKDAYS)[number]
+
+export type DayHours = {
+  open: string
+  close: string
+} | null
+
+export type WeeklyOperatingHours = Partial<Record<DayOfWeek, DayHours>>
 
 /**
  * `resources` (migration 20261019140036) is the universal inventory table that

@@ -1,17 +1,19 @@
-import type {
-  BookingRow,
-  BookingStatus,
-  Json,
-  ResourceInsert,
-  ResourceRow,
-  ResourceUpdate,
-  SlotInsert,
-  SlotRow,
-  SlotStatus,
-  UserRole,
-  VenueInsert,
-  VenueRow,
-  VenueUpdate,
+import {
+  WEEKDAYS,
+  type BookingRow,
+  type BookingStatus,
+  type Json,
+  type ResourceInsert,
+  type ResourceRow,
+  type ResourceUpdate,
+  type SlotInsert,
+  type SlotRow,
+  type SlotStatus,
+  type UserRole,
+  type VenueInsert,
+  type VenueRow,
+  type VenueUpdate,
+  type WeeklyOperatingHours,
 } from "@/lib/database.types"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
 import {
@@ -136,6 +138,92 @@ export async function submitVenueForReview(venueId: string): Promise<VenueRow> {
   const { data, error } = await getSupabaseBrowserClient()
     .from("venues")
     .update({ status: "submitted" })
+    .eq("id", venueId)
+    .eq("status", "draft")
+    .select(venueFields)
+    .single()
+  handleError(error)
+  return data as VenueRow
+}
+
+const TIME_24H_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
+
+export function parseWeeklyOperatingHours(raw: unknown): WeeklyOperatingHours {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {}
+  const record = raw as Record<string, unknown>
+  const parsed: WeeklyOperatingHours = {}
+  for (const day of WEEKDAYS) {
+    const entry = record[day]
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const open = (entry as Record<string, unknown>).open
+      const close = (entry as Record<string, unknown>).close
+      if (typeof open === "string" && typeof close === "string") {
+        parsed[day] = { open, close }
+        continue
+      }
+    }
+    parsed[day] = null
+  }
+  return parsed
+}
+
+export function hasValidOperatingHours(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false
+  const record = raw as Record<string, unknown>
+  const allowedDays = new Set<string>(WEEKDAYS)
+  let openDays = 0
+
+  for (const [key, entry] of Object.entries(record)) {
+    if (!allowedDays.has(key)) return false
+    if (entry === null || entry === undefined) continue
+    if (typeof entry !== "object" || Array.isArray(entry)) return false
+    const open = (entry as Record<string, unknown>).open
+    const close = (entry as Record<string, unknown>).close
+    if (
+      typeof open !== "string" ||
+      typeof close !== "string" ||
+      !TIME_24H_RE.test(open) ||
+      !TIME_24H_RE.test(close) ||
+      open >= close
+    ) {
+      return false
+    }
+    openDays += 1
+  }
+
+  return openDays > 0
+}
+
+export async function updateVenueOperatingHours(
+  venueId: string,
+  operatingHours: WeeklyOperatingHours,
+): Promise<VenueRow> {
+  requireConfigured()
+  if (!hasValidOperatingHours(operatingHours)) {
+    throw new Error("Enable at least one open day with an opening time earlier than closing time.")
+  }
+  const payload: Record<string, Json> = {}
+  for (const day of WEEKDAYS) {
+    const entry = operatingHours[day]
+    if (entry && TIME_24H_RE.test(entry.open) && TIME_24H_RE.test(entry.close) && entry.open < entry.close) {
+      payload[day] = { open: entry.open, close: entry.close }
+    }
+  }
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("venues")
+    .update({ operating_hours: payload })
+    .eq("id", venueId)
+    .select(venueFields)
+    .single()
+  handleError(error)
+  return data as VenueRow
+}
+
+export async function publishVenue(venueId: string): Promise<VenueRow> {
+  requireConfigured()
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("venues")
+    .update({ status: "published" })
     .eq("id", venueId)
     .eq("status", "draft")
     .select(venueFields)
