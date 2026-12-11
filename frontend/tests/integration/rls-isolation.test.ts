@@ -5,6 +5,7 @@ import { FixtureTracker } from "./helpers/fixtures.ts";
 import {
   createAdminClient,
   createAnonClient,
+  getLocalSupabaseEnv,
   provisionTestUser,
   type ProvisionedUser,
   type TypedSupabaseClient,
@@ -23,8 +24,10 @@ describe("Invariant 3: Multi-Tenant Venue & Resource RLS Isolation", () => {
 
   let venueAId: string;
   let venueBId: string;
+  let publishedVenueId: string;
   let resourceAId: string;
   let resourceBId: string;
+  let publishedResourceId: string;
   let bookingAId: string;
   let bookingBId: string;
   let holdAId: string;
@@ -55,6 +58,11 @@ describe("Invariant 3: Multi-Tenant Venue & Resource RLS Isolation", () => {
       name: "Tenant B Draft Arena",
       status: "draft",
     });
+    publishedVenueId = await tracker.createVenue({
+      ownerId: ownerA.id,
+      name: "Tenant A Published Arena",
+      status: "published",
+    });
 
     const { error: teamError } = await admin.from("venue_team").insert({
       venue_id: venueAId,
@@ -72,6 +80,11 @@ describe("Invariant 3: Multi-Tenant Venue & Resource RLS Isolation", () => {
       venueId: venueBId,
       name: "Tenant B Court 1",
       hourlyRate: 3500,
+    });
+    publishedResourceId = await tracker.createResource({
+      venueId: publishedVenueId,
+      name: "Published Court 1",
+      hourlyRate: 2500,
     });
 
     const startTime = new Date(Date.now() + 60 * 60 * 60 * 1000).toISOString();
@@ -320,5 +333,180 @@ describe("Invariant 3: Multi-Tenant Venue & Resource RLS Isolation", () => {
     assert.equal(adminRows?.length, 1);
     assert.equal(adminRows?.[0]?.cnic, "42101-1234567-1");
     assert.equal(adminRows?.[0]?.verification_images?.length, 1);
+  });
+
+  it("ignores client-supplied raw_user_meta_data.role on auth.signUp and defaults profile role to customer", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const email = `signup-esc-${suffix}@khel-test.local`;
+    const phone = `+923${Math.floor(100000000 + Math.random() * 899999999)}`;
+
+    const { data: signUpData, error: signUpErr } = await anon.auth.signUp({
+      email,
+      password: `TestPass!${suffix}`,
+      options: {
+        data: {
+          name: "Escalation Probe",
+          role: "admin",
+          phone,
+        },
+      },
+    });
+
+    assert.equal(signUpErr, null);
+    assert.ok(signUpData.user);
+    tracker.userIds.push(signUpData.user.id);
+
+    const { data: profile, error: profileErr } = await admin
+      .from("profiles")
+      .select("role")
+      .eq("id", signUpData.user.id)
+      .single();
+
+    assert.equal(profileErr, null);
+    assert.equal(profile?.role, "customer");
+  });
+
+  it("restricts direct client bookings inserts to pending status/payment_status for auth.uid() and rejects confirmed or paid", async () => {
+    const startTime = new Date(Date.now() + 80 * 60 * 60 * 1000).toISOString();
+    const endTime = new Date(Date.now() + 81 * 60 * 60 * 1000).toISOString();
+
+    const { error: confirmedErr } = await customer.client.from("bookings").insert({
+      booking_ref: `KHEL-CONF-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+      customer_id: customer.id,
+      venue_id: venueAId,
+      resource_id: resourceAId,
+      start_time: startTime,
+      end_time: endTime,
+      status: "confirmed",
+      payment_status: "pending",
+      total_charged: 0,
+      venue_payout_amount: 0,
+    });
+    assert.ok(confirmedErr, "Customer must not directly insert a confirmed booking");
+
+    const { error: paidErr } = await customer.client.from("bookings").insert({
+      booking_ref: `KHEL-PAID-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+      customer_id: customer.id,
+      venue_id: publishedVenueId,
+      resource_id: publishedResourceId,
+      start_time: startTime,
+      end_time: endTime,
+      status: "pending",
+      payment_status: "paid",
+      total_charged: 2500,
+      venue_payout_amount: 2500,
+    });
+    assert.ok(paidErr, "Customer must not directly insert a paid booking");
+
+    const { error: zeroAmountErr } = await customer.client.from("bookings").insert({
+      booking_ref: `KHEL-ZERO-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+      customer_id: customer.id,
+      venue_id: publishedVenueId,
+      resource_id: publishedResourceId,
+      start_time: startTime,
+      end_time: endTime,
+      status: "pending",
+      payment_status: "pending",
+      total_charged: 0,
+      venue_payout_amount: 0,
+    });
+    assert.ok(zeroAmountErr, "Customer must not insert a zero-amount booking");
+
+    const { error: draftVenueErr } = await customer.client.from("bookings").insert({
+      booking_ref: `KHEL-DRFT-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+      customer_id: customer.id,
+      venue_id: venueAId,
+      resource_id: resourceAId,
+      start_time: startTime,
+      end_time: endTime,
+      status: "pending",
+      payment_status: "pending",
+      total_charged: 2500,
+      venue_payout_amount: 2500,
+    });
+    assert.ok(draftVenueErr, "Customer must not insert a booking against a draft venue");
+
+    const { data: pendingRow, error: pendingErr } = await customer.client
+      .from("bookings")
+      .insert({
+        booking_ref: `KHEL-PEND-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+        customer_id: customer.id,
+        venue_id: publishedVenueId,
+        resource_id: publishedResourceId,
+        start_time: startTime,
+        end_time: endTime,
+        status: "pending",
+        payment_status: "pending",
+        total_charged: 2500,
+        venue_payout_amount: 2500,
+      })
+      .select("id, status, payment_status")
+      .single();
+
+    assert.equal(pendingErr, null, `Pending client insert should succeed: ${pendingErr?.message}`);
+    assert.ok(pendingRow);
+    tracker.bookingIds.push(pendingRow.id);
+    assert.equal(pendingRow.status, "pending");
+    assert.equal(pendingRow.payment_status, "pending");
+  });
+
+  it("rejects direct confirm_booking_with_payment RPC calls from anon and customer", async () => {
+    const { data: pendingBooking, error: seedErr } = await admin
+      .from("bookings")
+      .insert({
+        booking_ref: `KHEL-RPC-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+        customer_id: customer.id,
+        venue_id: publishedVenueId,
+        resource_id: publishedResourceId,
+        start_time: new Date(Date.now() + 85 * 60 * 60 * 1000).toISOString(),
+        end_time: new Date(Date.now() + 86 * 60 * 60 * 1000).toISOString(),
+        status: "pending",
+        payment_status: "pending",
+        total_charged: 2500,
+        venue_payout_amount: 2500,
+      })
+      .select("id")
+      .single();
+
+    assert.equal(seedErr, null);
+    assert.ok(pendingBooking);
+    tracker.bookingIds.push(pendingBooking.id);
+
+    const anonRpc = await anon.rpc("confirm_booking_with_payment", {
+      p_booking_id: pendingBooking.id,
+      p_gateway_ref: "spoofed_anon",
+      p_amount_paid: 2500,
+    });
+    assert.ok(anonRpc.error, "anon must not invoke confirm_booking_with_payment");
+
+    const customerRpc = await customer.client.rpc("confirm_booking_with_payment", {
+      p_booking_id: pendingBooking.id,
+      p_gateway_ref: "spoofed_customer",
+      p_amount_paid: 2500,
+    });
+    assert.ok(customerRpc.error, "customer must not invoke confirm_booking_with_payment");
+  });
+
+  it("rejects unauthenticated and non-admin calls to approve-venue Edge Function", async () => {
+    const env = getLocalSupabaseEnv();
+    const approveUrl = `${env.url}/functions/v1/approve-venue`;
+    const body = JSON.stringify({ application_id: applicationId });
+
+    const unauthRes = await fetch(approveUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    assert.equal(unauthRes.status, 401);
+
+    const customerRes = await fetch(approveUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${customer.accessToken}`,
+      },
+      body,
+    });
+    assert.equal(customerRes.status, 403);
   });
 });
