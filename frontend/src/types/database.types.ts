@@ -584,6 +584,7 @@ export type Database = {
     Enums: {
       application_status: "pending" | "approved" | "rejected"
       booking_status:
+        | "pending"
         | "confirmed"
         | "completed"
         | "cancelled_by_customer"
@@ -745,6 +746,7 @@ export const Constants = {
     Enums: {
       application_status: ["pending", "approved", "rejected"],
       booking_status: [
+        "pending",
         "confirmed",
         "completed",
         "cancelled_by_customer",

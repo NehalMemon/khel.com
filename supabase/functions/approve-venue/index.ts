@@ -101,18 +101,51 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     const { application_id, admin_notes } = parseResult.data;
 
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) {
+      return jsonResponse({ error: "Missing Authorization header" }, 401);
+    }
+
+    const jwt = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!jwt) {
+      return jsonResponse({ error: "Invalid Authorization token" }, 401);
+    }
+
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
     const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    if (!supabaseUrl || !supabaseServiceRoleKey) {
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
       console.error("Missing Supabase environment variables");
       return jsonResponse({ error: "Server configuration error" }, 500);
+    }
+
+    const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+
+    const {
+      data: { user },
+      error: callerAuthErr,
+    } = await supabaseAuth.auth.getUser(jwt);
+
+    if (callerAuthErr || !user) {
+      return jsonResponse({ error: "Unauthorized caller" }, 401);
     }
 
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    // 1. Fetch the pending application (including onboarding & verification fields)
+    const { data: callerProfile, error: profileErr } = await supabaseAdmin
+      .from("profiles")
+      .select("role")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileErr || (callerProfile?.role !== "admin" && callerProfile?.role !== "super_admin")) {
+      return jsonResponse({ error: "Forbidden: admin privileges required" }, 403);
+    }
+
     const { data: appData, error: fetchErr } = await supabaseAdmin
       .from("venue_applications")
       .select(
@@ -130,8 +163,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Application is not pending." }, 409);
     }
 
-    // 2. Invite the new owner (handle_new_user trigger provisions public.profiles;
-    //    public.profiles has no cnic column, so cnic remains audited on venue_applications)
     const { data: authData, error: authErr } = await supabaseAdmin.auth.admin.inviteUserByEmail(
       app.email,
       {
@@ -149,17 +180,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     const newUserId = authData.user.id;
 
-    // 3. Generate a unique slug for the draft venue
+    const { error: roleUpdateErr } = await supabaseAdmin
+      .from("profiles")
+      .update({ role: "venue_owner" })
+      .eq("id", newUserId);
+
+    if (roleUpdateErr) {
+      return jsonResponse({ error: roleUpdateErr.message }, 400);
+    }
+
     const baseSlug = app.venue_name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)+/g, "");
     const uniqueSlug = `${baseSlug || "venue"}-${Math.floor(Math.random() * 10000)}`;
 
-    // 4. Create the Draft Venue pre-populated from application details
-    //    - description & address map directly to public.venues columns
-    //    - verification_images -> amenities.images (matching readVenueImages & search_venues_nearby)
-    //    - primary_category & city -> preserved inside amenities metadata
     const fullAddress = formatVenueAddress(app.venue_address, app.city);
     const venueAmenities = buildVenueAmenities(app);
 
@@ -182,7 +217,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: venueErr.message }, 400);
     }
 
-    // 5. Update Application Status (retaining cnic and verification audit fields)
     const applicationUpdate: { status: string; updated_at: string; admin_notes?: string } = {
       status: "approved",
       updated_at: new Date().toISOString(),

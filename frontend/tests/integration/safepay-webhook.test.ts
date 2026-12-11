@@ -186,4 +186,71 @@ describe("Invariant 2: Payment Webhook Idempotency & Security (safepay-webhook +
     assert.equal(Number(settled.commission_amount_snapshot), expectedCommission);
     assert.equal(Number(settled.venue_payout_amount), expectedPayout);
   });
+
+  it("rejects underpaid payment.succeeded webhook without settling booking", async () => {
+    const booking = await createPendingBooking();
+    const gatewayRef = `track_${crypto.randomUUID().slice(0, 10)}`;
+    const payload = JSON.stringify({
+      event: "payment.succeeded",
+      tracker: gatewayRef,
+      amount: 1,
+      metadata: { booking_id: booking.id },
+    });
+    const signature = signSafepayPayload(safepaySecret, payload);
+
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-sfpy-signature": signature,
+      },
+      body: payload,
+    });
+
+    assert.ok(res.status >= 400 && res.status < 500, `Expected 4xx for underpayment, got ${res.status}`);
+
+    const { data: persisted, error } = await admin
+      .from("bookings")
+      .select("payment_status, total_charged, payment_gateway_ref")
+      .eq("id", booking.id)
+      .single();
+
+    assert.equal(error, null);
+    assert.equal(persisted?.payment_status, "pending");
+    assert.equal(Number(persisted?.total_charged), 3000);
+    assert.equal(persisted?.payment_gateway_ref, null);
+  });
+
+  it("rejects out-of-range payment amount (1e308) with HTTP 400 without mutating booking", async () => {
+    const booking = await createPendingBooking();
+    const gatewayRef = `track_${crypto.randomUUID().slice(0, 10)}`;
+    const payload = JSON.stringify({
+      event: "payment.succeeded",
+      tracker: gatewayRef,
+      amount: 1e308,
+      metadata: { booking_id: booking.id },
+    });
+    const signature = signSafepayPayload(safepaySecret, payload);
+
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-sfpy-signature": signature,
+      },
+      body: payload,
+    });
+
+    assert.equal(res.status, 400);
+
+    const { data: persisted, error } = await admin
+      .from("bookings")
+      .select("payment_status, total_charged")
+      .eq("id", booking.id)
+      .single();
+
+    assert.equal(error, null);
+    assert.equal(persisted?.payment_status, "pending");
+    assert.equal(Number(persisted?.total_charged), 3000);
+  });
 });
