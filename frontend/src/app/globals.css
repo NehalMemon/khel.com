@@ -5,8 +5,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   --font-heading: var(--font-sans);
-  --font-sans: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -31,6 +32,19 @@
   --color-warning-foreground: var(--warning-foreground);
   --color-info: var(--info);
   --color-info-foreground: var(--info-foreground);
+  --color-slot-available: var(--slot-available);
+  --color-slot-available-soft: var(--slot-available-soft);
+  --color-slot-available-line: var(--slot-available-line);
+  --color-slot-held: var(--slot-held);
+  --color-slot-held-soft: var(--slot-held-soft);
+  --color-slot-held-line: var(--slot-held-line);
+  --color-slot-booked: var(--slot-booked);
+  --color-slot-booked-soft: var(--slot-booked-soft);
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-hairline: var(--border);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -48,112 +62,162 @@
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xl: calc(var(--radius) * 1.25);
+  --radius-2xl: calc(var(--radius) * 1.6);
+  --radius-3xl: calc(var(--radius) * 2);
+  --radius-4xl: calc(var(--radius) * 2.4);
 }
 
-:root {
-  --background: oklch(0.975 0.012 92);
-  --foreground: oklch(0.19 0.035 248);
-  --card: oklch(0.995 0.004 92);
-  --card-foreground: oklch(0.19 0.035 248);
-  --popover: oklch(0.995 0.004 92);
-  --popover-foreground: oklch(0.19 0.035 248);
-  --primary: oklch(0.24 0.065 248);
-  --primary-foreground: oklch(0.98 0.008 92);
-  --secondary: oklch(0.93 0.035 155);
-  --secondary-foreground: oklch(0.26 0.055 160);
-  --muted: oklch(0.94 0.018 92);
-  --muted-foreground: oklch(0.49 0.035 248);
-  --accent: oklch(0.84 0.18 145);
-  --accent-foreground: oklch(0.2 0.055 160);
-  --destructive: oklch(0.58 0.21 27);
-  --destructive-foreground: oklch(0.98 0.008 92);
-  --success: oklch(0.55 0.13 152);
-  --success-foreground: oklch(0.98 0.008 152);
-  --warning: oklch(0.66 0.15 68);
-  --warning-foreground: oklch(0.24 0.05 68);
-  --info: oklch(0.55 0.13 238);
-  --info-foreground: oklch(0.98 0.008 238);
-  --border: oklch(0.88 0.025 92);
-  --input: oklch(0.87 0.025 92);
-  --ring: oklch(0.62 0.14 145);
-  --chart-1: oklch(0.24 0.065 248);
-  --chart-2: oklch(0.84 0.18 145);
-  --chart-3: oklch(0.7 0.13 55);
-  --chart-4: oklch(0.63 0.14 230);
-  --chart-5: oklch(0.6 0.16 350);
-  --radius: 0.85rem;
-  --sidebar: oklch(0.22 0.06 248);
-  --sidebar-foreground: oklch(0.97 0.008 92);
-  --sidebar-primary: oklch(0.84 0.18 145);
-  --sidebar-primary-foreground: oklch(0.2 0.055 160);
-  --sidebar-accent: oklch(0.29 0.055 248);
-  --sidebar-accent-foreground: oklch(0.97 0.008 92);
-  --sidebar-border: oklch(1 0 0 / 12%);
-  --sidebar-ring: oklch(0.84 0.18 145);
-}
-
+/* Surfaces are a fixed three-step stack: page, card, control. Everything else
+   (hover, overlays) is derived from these so a new component never invents a
+   fourth shade of near-black. No purple gradients, no floating decorative blobs,
+   no bloated hero sections. */
+:root,
 .dark {
-  --background: oklch(0.16 0.035 248);
-  --foreground: oklch(0.96 0.008 92);
-  --card: oklch(0.205 0.045 248);
-  --card-foreground: oklch(0.96 0.008 92);
-  --popover: oklch(0.205 0.045 248);
-  --popover-foreground: oklch(0.96 0.008 92);
-  --primary: oklch(0.84 0.18 145);
-  --primary-foreground: oklch(0.2 0.055 160);
-  --secondary: oklch(0.29 0.055 248);
-  --secondary-foreground: oklch(0.96 0.008 92);
-  --muted: oklch(0.27 0.04 248);
-  --muted-foreground: oklch(0.7 0.03 92);
-  --accent: oklch(0.84 0.18 145);
-  --accent-foreground: oklch(0.2 0.055 160);
-  --destructive: oklch(0.7 0.18 25);
-  --destructive-foreground: oklch(0.16 0.035 248);
-  --success: oklch(0.76 0.15 152);
-  --success-foreground: oklch(0.16 0.035 248);
-  --warning: oklch(0.8 0.14 76);
-  --warning-foreground: oklch(0.18 0.03 76);
-  --info: oklch(0.74 0.12 238);
-  --info-foreground: oklch(0.16 0.035 248);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.84 0.18 145);
-  --chart-1: oklch(0.84 0.18 145);
-  --chart-2: oklch(0.7 0.13 55);
-  --chart-3: oklch(0.63 0.14 230);
-  --chart-4: oklch(0.6 0.16 350);
-  --chart-5: oklch(0.5 0.12 280);
-  --sidebar: oklch(0.13 0.03 248);
-  --sidebar-foreground: oklch(0.96 0.008 92);
-  --sidebar-primary: oklch(0.84 0.18 145);
-  --sidebar-primary-foreground: oklch(0.2 0.055 160);
-  --sidebar-accent: oklch(0.22 0.045 248);
-  --sidebar-accent-foreground: oklch(0.96 0.008 92);
-  --sidebar-border: oklch(1 0 0 / 12%);
-  --sidebar-ring: oklch(0.84 0.18 145);
+  --surface-0: #121212;
+  --surface-1: #18181b;
+  --surface-2: #222226;
+  --surface-3: #2a2a2f;
+  --hairline: rgba(255, 255, 255, 0.08);
+
+  --background: var(--surface-0);
+  --foreground: #f4f4f5;
+  --card: var(--surface-1);
+  --card-foreground: #f4f4f5;
+  --popover: var(--surface-1);
+  --popover-foreground: #f4f4f5;
+
+  --primary: #c8ff00;
+  --primary-foreground: #0d0d0d;
+
+  --secondary: var(--surface-2);
+  --secondary-foreground: #e4e4e7;
+
+  --muted: #1e1e22;
+  --muted-foreground: #a1a1aa;
+
+  --accent: var(--surface-3);
+  --accent-foreground: #f4f4f5;
+
+  --destructive: #ff4757;
+  --destructive-foreground: #ffffff;
+
+  --success: #22c55e;
+  --success-foreground: #04270f;
+
+  --warning: #f6e05e;
+  --warning-foreground: #451a03;
+
+  --info: #38bdf8;
+  --info-foreground: #082f49;
+
+  --slot-available: #c8ff00;
+  --slot-available-soft: rgba(200, 255, 0, 0.12);
+  --slot-available-line: rgba(200, 255, 0, 0.45);
+
+  --slot-held: #f6e05e;
+  --slot-held-soft: rgba(246, 224, 94, 0.12);
+  --slot-held-line: rgba(246, 224, 94, 0.45);
+
+  --slot-booked: #6b7280;
+  --slot-booked-soft: rgba(107, 114, 128, 0.03);
+
+  --border: var(--hairline);
+  --input: var(--surface-2);
+  --ring: var(--primary);
+
+  --chart-1: var(--primary);
+  --chart-2: var(--info);
+  --chart-3: var(--slot-held);
+  --chart-4: var(--muted);
+  --chart-5: var(--destructive);
+
+  --radius: 0.5rem;
+  --sidebar: #0d0d0d;
+  --sidebar-foreground: #f4f4f5;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: #0d0d0d;
+  --sidebar-accent: var(--surface-2);
+  --sidebar-accent-foreground: #f4f4f5;
+  --sidebar-border: var(--hairline);
+  --sidebar-ring: var(--primary);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
 
   html {
     @apply font-sans;
+    color-scheme: dark;
     scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
   }
 
   body {
-    @apply bg-background text-foreground;
-    background-image: radial-gradient(circle at 10% 0%, color-mix(in oklch, var(--accent) 16%, transparent), transparent 28rem);
+    @apply bg-background text-foreground antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-heading;
+    letter-spacing: -0.02em;
   }
 
   ::selection {
-    background: color-mix(in oklch, var(--accent) 70%, white);
+    background: color-mix(in srgb, var(--primary) 30%, transparent);
     color: var(--foreground);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--surface-0);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #2f2f35;
+    border: 2px solid var(--surface-0);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.55;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  @utility no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
   }
 }
