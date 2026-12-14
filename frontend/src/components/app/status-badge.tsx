@@ -49,41 +49,46 @@ const labels: Record<StatusValue, string> = {
   premium: "Premium",
 }
 
+/**
+ * Every tone is a low-alpha fill over the card surface plus a matching hairline,
+ * so a badge reads at the same weight as the row it sits in. Slot states reuse
+ * the `slot-*` tokens, which keeps badges and the slot picker in agreement.
+ */
 const classes: Record<StatusValue, string> = {
-  confirmed: "bg-emerald-500/10 text-emerald-700",
-  completed: "bg-sky-500/10 text-sky-700",
-  cancelled_by_customer: "bg-slate-500/10 text-slate-700",
-  cancelled_by_venue: "bg-slate-500/10 text-slate-700",
-  no_show: "bg-amber-500/10 text-amber-700",
-  pending: "bg-amber-500/10 text-amber-700",
-  paid: "bg-emerald-500/10 text-emerald-700",
-  failed: "bg-destructive/10 text-destructive",
-  refunded: "bg-violet-500/10 text-violet-700",
-  available: "bg-emerald-500/10 text-emerald-700",
-  held: "bg-amber-500/10 text-amber-700",
-  booked: "bg-primary/10 text-primary",
-  blocked: "bg-slate-500/10 text-slate-700",
-  maintenance: "bg-orange-500/10 text-orange-700",
-  draft: "bg-slate-500/10 text-slate-700",
-  submitted: "bg-sky-500/10 text-sky-700",
-  under_review: "bg-amber-500/10 text-amber-700",
-  approved: "bg-emerald-500/10 text-emerald-700",
-  published: "bg-primary/10 text-primary",
-  rejected: "bg-destructive/10 text-destructive",
-  suspended: "bg-orange-500/10 text-orange-700",
-  archived: "bg-slate-500/10 text-slate-700",
-  customer: "bg-sky-500/10 text-sky-700",
-  venue_owner: "bg-primary/10 text-primary",
-  venue_staff: "bg-violet-500/10 text-violet-700",
-  admin: "bg-foreground/10 text-foreground",
-  super_admin: "bg-foreground text-background",
-  free: "bg-slate-500/10 text-slate-700",
-  premium: "bg-accent/20 text-foreground",
+  confirmed: "border-slot-available-line bg-slot-available-soft text-success",
+  completed: "border-info/25 bg-info/10 text-info",
+  cancelled_by_customer: "border-border bg-muted text-muted-foreground",
+  cancelled_by_venue: "border-border bg-muted text-muted-foreground",
+  no_show: "border-warning/25 bg-warning/10 text-warning",
+  pending: "border-warning/25 bg-warning/10 text-warning",
+  paid: "border-slot-available-line bg-slot-available-soft text-success",
+  failed: "border-destructive/25 bg-destructive/10 text-destructive",
+  refunded: "border-info/25 bg-info/10 text-info",
+  available: "border-slot-available-line bg-slot-available-soft text-success",
+  held: "border-slot-held-line bg-slot-held-soft text-warning",
+  booked: "border-slot-booked/30 bg-slot-booked-soft text-slot-booked",
+  blocked: "border-border bg-muted text-muted-foreground",
+  maintenance: "border-warning/25 bg-warning/10 text-warning",
+  draft: "border-border bg-muted text-muted-foreground",
+  submitted: "border-info/25 bg-info/10 text-info",
+  under_review: "border-warning/25 bg-warning/10 text-warning",
+  approved: "border-slot-available-line bg-slot-available-soft text-success",
+  published: "border-primary/30 bg-primary/10 text-primary",
+  rejected: "border-destructive/25 bg-destructive/10 text-destructive",
+  suspended: "border-warning/25 bg-warning/10 text-warning",
+  archived: "border-border bg-muted text-muted-foreground",
+  customer: "border-info/25 bg-info/10 text-info",
+  venue_owner: "border-primary/30 bg-primary/10 text-primary",
+  venue_staff: "border-border bg-muted text-foreground/80",
+  admin: "border-foreground/15 bg-foreground/10 text-foreground",
+  super_admin: "border-foreground bg-foreground text-background",
+  free: "border-border bg-muted text-muted-foreground",
+  premium: "border-primary/30 bg-primary/10 text-primary",
 }
 
 export function StatusBadge({ status }: { status: StatusValue }) {
   return (
-    <Badge variant="outline" className={cn("border-transparent", classes[status])}>
+    <Badge variant="outline" className={cn("border tabular-nums", classes[status])}>
       {labels[status]}
     </Badge>
   )

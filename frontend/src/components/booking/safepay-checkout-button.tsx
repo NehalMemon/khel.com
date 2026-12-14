@@ -45,11 +45,14 @@ export function SafepayCheckoutButton({
   slotId,
   holdExpired = false,
   amount,
+  compact = false,
 }: {
   slotId: string | null
   holdExpired?: boolean
   /** Optional display price while the server recomputes it on checkout. */
   amount?: number | null
+  /** Small form for the sticky mobile booking bar. */
+  compact?: boolean
 }) {
   const router = useRouter()
   const queryClient = useQueryClient()
@@ -101,6 +104,33 @@ export function SafepayCheckoutButton({
       setStatus("error")
       setMessage(caught instanceof Error ? caught.message : "Could not start checkout.")
     }
+  }
+
+  if (compact) {
+    return (
+      <div className="grid justify-items-end gap-1">
+        {status === "error" && message ? (
+          <p className="max-w-48 text-right text-[11px] text-destructive">{message}</p>
+        ) : null}
+        <Button
+          size="sm"
+          onClick={startCheckout}
+          disabled={
+            !slotId ||
+            holdExpired ||
+            status === "launching" ||
+            status === "awaiting-payment"
+          }
+        >
+          {status === "launching" || status === "awaiting-payment" ? (
+            <Loader2 className="animate-spin" />
+          ) : (
+            <CreditCard />
+          )}
+          {holdExpired ? "Expired" : status === "launching" ? "Starting…" : "Pay now"}
+        </Button>
+      </div>
+    )
   }
 
   return (

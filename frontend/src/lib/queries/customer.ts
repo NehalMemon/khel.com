@@ -380,13 +380,16 @@ export async function fetchAvailableTimeChips(input: {
   return []
 }
 
+/**
+ * `hold_logs` is resource + time range based since `20261027180200`: the old
+ * `slot_id` column was dropped, so reading it back made the whole query fail.
+ */
 export type HoldLogRow = {
   id: string
   user_id: string
-  resource_id: string | null
-  slot_id: string | null
-  start_time: string | null
-  end_time: string | null
+  resource_id: string
+  start_time: string
+  end_time: string
   created_at: string
 }
 
@@ -394,7 +397,7 @@ export async function fetchHoldLogs(userId: string, limit = 10): Promise<HoldLog
   if (!isSupabaseConfigured()) return []
   const { data, error } = await getSupabaseBrowserClient()
     .from("hold_logs")
-    .select("id, user_id, resource_id, slot_id, start_time, end_time, created_at")
+    .select("id, user_id, resource_id, start_time, end_time, created_at")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(limit)

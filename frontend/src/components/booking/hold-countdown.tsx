@@ -22,9 +22,12 @@ function formatRemaining(seconds: number): string {
 export function HoldCountdown({
   expiresAt,
   onExpire,
+  compact = false,
 }: {
   expiresAt: string | null | undefined
   onExpire?: () => void
+  /** Single-line form for the mobile booking bar. */
+  compact?: boolean
 }) {
   const deadline = expiresAt ? Date.parse(expiresAt) : Number.NaN
   const [remaining, setRemaining] = useState(() =>
@@ -46,13 +49,31 @@ export function HoldCountdown({
 
   if (!Number.isFinite(deadline)) return null
 
+  if (compact) {
+    return (
+      <span
+        role="timer"
+        aria-live="polite"
+        className={cn(
+          "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
+          remaining === 0
+            ? "border-destructive/30 bg-destructive/10 text-destructive"
+            : "border-slot-held-line bg-slot-held-soft text-warning",
+        )}
+      >
+        <Clock3 className="size-3" />
+        {remaining === 0 ? "Expired" : `${formatRemaining(remaining)} left`}
+      </span>
+    )
+  }
+
   return (
     <div
       role="timer"
       aria-live="polite"
       className={cn(
-        "flex items-center gap-2 rounded-xl bg-warning/10 px-3 py-2 text-sm font-semibold text-warning-foreground",
-        remaining === 0 && "bg-destructive/10 text-destructive",
+        "flex items-center gap-2 rounded-lg border border-slot-held-line bg-slot-held-soft px-3 py-2 text-[13px] font-semibold tabular-nums text-warning",
+        remaining === 0 && "border-destructive/30 bg-destructive/10 text-destructive",
       )}
     >
       <Clock3 className="size-4" />
