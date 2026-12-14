@@ -2,16 +2,17 @@
 
 import { useMemo, useState, type FormEvent } from "react"
 import {
+  AlertTriangle,
   Boxes,
   Building2,
-  ChevronRight,
-  Crown,
+  CheckCircle2,
   DoorOpen,
   Layers,
   LoaderCircle,
   Pencil,
   Plus,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -28,21 +29,33 @@ import {
 } from "@/components/ui/select"
 import { EmptyState } from "@/components/app/loading-state"
 import { Notice } from "@/components/app/notice"
+import { VenueExtrasManager } from "@/components/partner/venue-extras-manager"
 import {
   useCreateResourceMutation,
   useDeleteResourceMutation,
+  useUpcomingVenueBookings,
   useUpdateResourceMutation,
 } from "@/hooks/use-partner-data"
 import type { Json, ResourceRow } from "@/lib/database.types"
 import type { VenueWithResources } from "@/lib/queries/partner"
 import { cn, formatCurrency, getErrorMessage } from "@/lib/utils"
 
-/** A venue is Pro when `venues.subscription_tier === 'pro'`. */
-function isProVenue(tier: string | null | undefined): boolean {
-  return tier?.toLowerCase() === "pro"
-}
+const PRESET_CATEGORIES = [
+  "PC",
+  "PS5",
+  "Snooker",
+  "Table Tennis",
+  "Foosball",
+  "Carrom",
+  "Cricket Pitch",
+  "Futsal",
+  "Padel",
+  "Badminton",
+]
 
-type EditorMode = "asset" | "room"
+type EditorMode = "unit" | "zone"
+type BookingMode = "hybrid" | "bundle_only"
+type DiscountType = "none" | "percentage" | "fixed"
 
 type EditorState = {
   resourceId: string | null
@@ -52,7 +65,10 @@ type EditorState = {
   rate: string
   parentId: string
   capacity: string
-  bookingModel: string
+  containerBookingMode: BookingMode
+  bundleDiscountType: DiscountType
+  bundleDiscountValue: string
+  autoFallbackOnMaintenance: boolean
 }
 
 function emptyEditor(mode: EditorMode, parentId = ""): EditorState {
@@ -60,120 +76,181 @@ function emptyEditor(mode: EditorMode, parentId = ""): EditorState {
     resourceId: null,
     mode,
     name: "",
-    category: "",
-    rate: "",
+    category: mode === "zone" ? "Mixed" : "",
+    rate: mode === "zone" ? "0" : "",
     parentId,
     capacity: "",
-    bookingModel: "",
+    containerBookingMode: "hybrid",
+    bundleDiscountType: "none",
+    bundleDiscountValue: "0",
+    autoFallbackOnMaintenance: true,
   }
 }
 
-function readMetadata(resource: ResourceRow): { capacity?: number; booking_model?: string } {
+function readCapacity(resource: ResourceRow): number | undefined {
   const metadata = resource.metadata
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return {}
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return undefined
   const bag = metadata as Record<string, Json | undefined>
-  const capacity = bag.capacity
-  const bookingModel = bag.booking_model
+  return typeof bag.capacity === "number" ? bag.capacity : undefined
+}
+
+function computeZoneBundleRate(
+  zone: ResourceRow,
+  children: ResourceRow[],
+): { baseSum: number; finalRate: number; operationalCount: number; valid: boolean } {
+  const operationalChildren = children.filter((c) => c.operational_status !== "maintenance")
+  const baseSum = operationalChildren.reduce((sum, c) => sum + Number(c.hourly_rate || 0), 0)
+  if (operationalChildren.length === 0) {
+    return { baseSum: 0, finalRate: 0, operationalCount: 0, valid: false }
+  }
+  const discountVal = Number(zone.bundle_discount_value || 0)
+  let finalRate = baseSum
+  if (zone.bundle_discount_type === "percentage") {
+    finalRate = Math.round(baseSum * (1 - discountVal / 100) * 100) / 100
+  } else if (zone.bundle_discount_type === "fixed") {
+    finalRate = Math.round((baseSum - discountVal) * 100) / 100
+  }
   return {
-    capacity: typeof capacity === "number" ? capacity : undefined,
-    booking_model: typeof bookingModel === "string" ? bookingModel : undefined,
+    baseSum,
+    finalRate: Math.max(0, finalRate),
+    operationalCount: operationalChildren.length,
+    valid: finalRate > 0,
   }
 }
 
-/**
- * Visual resource designer for one venue.
- *
- * The inventory model is an adjacency list (`resources.parent_id`): top-level
- * rows are either a flat asset ("PC 1") or a composite zone ("VIP Room"), and
- * rows whose `parent_id` points at a zone are the assets inside it ("VIP PC 1").
- * The designer renders that as a two-level tree so an owner can see what
- * customers will actually be shown, rather than a flat table.
- *
- * Pro-tier fields (`metadata.capacity`, `metadata.booking_model`) are only
- * offered when the venue's `subscription_tier` is `pro`. The gate is a UI
- * affordance — existing metadata is still displayed so nothing silently
- * disappears if a venue is downgraded.
- */
-function buildResourceTree(resources: ResourceRow[]): {
-  roots: ResourceRow[]
-  childrenByParent: Map<string, ResourceRow[]>
+function partitionResources(resources: ResourceRow[]): {
+  zones: ResourceRow[]
+  standaloneUnits: ResourceRow[]
+  childrenByZone: Map<string, ResourceRow[]>
 } {
-  const childrenByParent = new Map<string, ResourceRow[]>()
-  const roots: ResourceRow[] = []
-  for (const resource of resources) {
-    if (resource.parent_id) {
-      const bucket = childrenByParent.get(resource.parent_id) ?? []
-      bucket.push(resource)
-      childrenByParent.set(resource.parent_id, bucket)
+  const zones: ResourceRow[] = []
+  const standaloneUnits: ResourceRow[] = []
+  const childrenByZone = new Map<string, ResourceRow[]>()
+
+  for (const r of resources) {
+    if (r.is_zone) {
+      zones.push(r)
+    } else if (r.parent_id) {
+      const list = childrenByZone.get(r.parent_id) ?? []
+      list.push(r)
+      childrenByZone.set(r.parent_id, list)
     } else {
-      roots.push(resource)
+      standaloneUnits.push(r)
     }
   }
-  const ids = new Set(resources.map((resource) => resource.id))
-  for (const resource of resources) {
-    if (resource.parent_id && !ids.has(resource.parent_id)) roots.push(resource)
-  }
-  const byName = (a: ResourceRow, b: ResourceRow) => a.name.localeCompare(b.name)
-  roots.sort(byName)
-  for (const bucket of childrenByParent.values()) bucket.sort(byName)
-  return { roots, childrenByParent }
+
+  const byOrderThenName = (a: ResourceRow, b: ResourceRow) =>
+    a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.name.localeCompare(b.name)
+
+  zones.sort(byOrderThenName)
+  standaloneUnits.sort(byOrderThenName)
+  for (const list of childrenByZone.values()) list.sort(byOrderThenName)
+
+  return { zones, standaloneUnits, childrenByZone }
 }
 
 export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
+  const [nowMs] = useState(() => Date.now())
   const [venueId, setVenueId] = useState(venues[0]?.id ?? "")
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
   const createMutation = useCreateResourceMutation()
   const updateMutation = useUpdateResourceMutation()
   const deleteMutation = useDeleteResourceMutation()
-  const isPending =
-    createMutation.isPending || updateMutation.isPending || deleteMutation.isPending
 
   const venue = useMemo(
     () => venues.find((candidate) => candidate.id === venueId) ?? venues[0],
     [venueId, venues],
   )
-  const pro = isProVenue(venue?.subscription_tier)
+  const { data: upcomingBookings = [] } = useUpcomingVenueBookings(venue?.id ?? null)
 
-  const { roots, childrenByParent } = useMemo(
-    () => buildResourceTree(venue?.resources ?? []),
+  const { zones, standaloneUnits, childrenByZone } = useMemo(
+    () => partitionResources(venue?.resources ?? []),
     [venue],
   )
 
-  const roomOptions = roots
-  const categoryOptions = Array.from(
-    new Set(
-      (venue?.resources ?? [])
-        .map((resource) => resource.category)
-        .filter((category): category is string => Boolean(category && category.trim())),
-    ),
-  ).sort((a, b) => a.localeCompare(b))
+  const maintenanceBookingAlerts = useMemo(() => {
+    if (!venue) return []
+    const resourceMap = new Map(venue.resources.map((r) => [r.id, r]))
+    const maintenanceIds = new Set(
+      venue.resources
+        .filter((r) => !r.is_zone && r.operational_status === "maintenance")
+        .map((r) => r.id),
+    )
+    if (maintenanceIds.size === 0) return []
+
+    const twentyFourHoursMs = 24 * 60 * 60 * 1000
+
+    return upcomingBookings
+      .filter((booking) => {
+        if (!booking.start_time) return false
+        const startMs = new Date(booking.start_time).getTime()
+        if (!Number.isFinite(startMs) || startMs - nowMs <= twentyFourHoursMs) return false
+        if (maintenanceIds.has(booking.resource_id)) return true
+        const target = resourceMap.get(booking.resource_id)
+        if (target?.is_zone) {
+          const children = childrenByZone.get(target.id) ?? []
+          return children.some((c) => maintenanceIds.has(c.id))
+        }
+        return false
+      })
+      .map((booking) => {
+        const startMs = new Date(booking.start_time!).getTime()
+        const deadline = new Date(startMs - 2 * 60 * 60 * 1000)
+        return {
+          booking,
+          resourceName: resourceMap.get(booking.resource_id)?.name ?? "Resource",
+          deadlineIso: deadline.toLocaleString("en-PK", {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        }
+      })
+  }, [venue, upcomingBookings, childrenByZone, nowMs])
+
+  const categorySuggestions = useMemo(() => {
+    const existing = (venue?.resources ?? [])
+      .map((r) => r.category)
+      .filter((c): c is string => Boolean(c && c.trim()))
+    return Array.from(new Set([...PRESET_CATEGORIES, ...existing])).sort((a, b) =>
+      a.localeCompare(b),
+    )
+  }, [venue])
+
+  const isPending =
+    createMutation.isPending || updateMutation.isPending || deleteMutation.isPending
 
   function startAdd(mode: EditorMode, parentId = "") {
     setError(null)
     setNotice(null)
-    const parent = parentId ? roots.find((root) => root.id === parentId) : undefined
-    setEditor({
-      ...emptyEditor(mode, parentId),
-      category: parent?.category ?? "",
-    })
+    setEditor(emptyEditor(mode, parentId))
   }
 
   function startEdit(resource: ResourceRow) {
     setError(null)
     setNotice(null)
-    const metadata = readMetadata(resource)
-    const hasChildren = (childrenByParent.get(resource.id)?.length ?? 0) > 0
+    const capacity = readCapacity(resource)
     setEditor({
       resourceId: resource.id,
-      mode: hasChildren ? "room" : "asset",
+      mode: resource.is_zone ? "zone" : "unit",
       name: resource.name,
-      category: resource.category ?? "",
+      category: resource.category ?? (resource.is_zone ? "Mixed" : ""),
       rate: String(resource.hourly_rate),
       parentId: resource.parent_id ?? "",
-      capacity: metadata.capacity !== undefined ? String(metadata.capacity) : "",
-      bookingModel: metadata.booking_model ?? "",
+      capacity: capacity !== undefined ? String(capacity) : "",
+      containerBookingMode:
+        resource.container_booking_mode === "bundle_only" ? "bundle_only" : "hybrid",
+      bundleDiscountType:
+        resource.bundle_discount_type === "percentage" ||
+        resource.bundle_discount_type === "fixed"
+          ? resource.bundle_discount_type
+          : "none",
+      bundleDiscountValue: String(resource.bundle_discount_value ?? 0),
+      autoFallbackOnMaintenance: resource.auto_fallback_on_maintenance ?? true,
     })
   }
 
@@ -182,477 +259,731 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
     if (!editor || !venue) return
     setError(null)
     setNotice(null)
-    const rate = Number(editor.rate)
-    if (!editor.name.trim() || !editor.category.trim() || !Number.isFinite(rate) || rate < 0) {
-      setError("Enter a resource name, a category, and a valid hourly rate.")
+
+    const isZone = editor.mode === "zone"
+    const rate = isZone ? 0 : Number(editor.rate)
+    if (!editor.name.trim()) {
+      setError("Enter a name.")
       return
     }
-    if (editor.mode === "asset" && editor.resourceId && editor.parentId === editor.resourceId) {
-      setError("A resource cannot be its own parent.")
+    if (!isZone && (!editor.category.trim() || !Number.isFinite(rate) || rate <= 0)) {
+      setError("Enter a category and a positive hourly rate in PKR.")
+      return
+    }
+
+    const discountValue = Number(editor.bundleDiscountValue || 0)
+    if (isZone && (!Number.isFinite(discountValue) || discountValue < 0)) {
+      setError("Bundle discount must be 0 or greater.")
+      return
+    }
+    if (isZone && editor.bundleDiscountType === "percentage" && discountValue >= 100) {
+      setError("Percentage bundle discount must be less than 100%.")
       return
     }
 
     const capacity = Number(editor.capacity)
-    const metadata: Json = {
-      ...(Number.isFinite(capacity) && capacity > 0 && editor.capacity.trim() ? { capacity } : {}),
-      ...(pro && editor.bookingModel.trim() ? { booking_model: editor.bookingModel.trim() } : {}),
+    const metadata: Json =
+      Number.isFinite(capacity) && capacity > 0 && editor.capacity.trim() ? { capacity } : {}
+
+    const payload = {
+      name: editor.name.trim(),
+      category: isZone ? editor.category.trim() || "Mixed" : editor.category.trim(),
+      hourly_rate: rate,
+      parent_id: isZone ? null : editor.parentId || null,
+      is_zone: isZone,
+      container_booking_mode: isZone ? editor.containerBookingMode : "hybrid",
+      bundle_discount_type: isZone ? editor.bundleDiscountType : "none",
+      bundle_discount_value: isZone ? discountValue : 0,
+      auto_fallback_on_maintenance: isZone ? editor.autoFallbackOnMaintenance : true,
+      metadata,
     }
 
-    const parentId = editor.mode === "room" ? null : editor.parentId || null
     try {
       if (editor.resourceId) {
         await updateMutation.mutateAsync({
           resourceId: editor.resourceId,
-          values: {
-            name: editor.name.trim(),
-            category: editor.category.trim(),
-            hourly_rate: rate,
-            parent_id: parentId,
-            metadata,
-          },
+          values: payload,
         })
-        setNotice(`${editor.name.trim()} updated.`)
+        setNotice(`Updated "${editor.name.trim()}".`)
       } else {
         await createMutation.mutateAsync({
           venue_id: venue.id,
-          name: editor.name.trim(),
-          category: editor.category.trim(),
-          hourly_rate: rate,
-          parent_id: parentId,
-          metadata,
+          ...payload,
         })
         setNotice(
-          editor.mode === "room"
-            ? `Room “${editor.name.trim()}” created. Add assets inside it next.`
-            : `${editor.name.trim()} added.`,
+          isZone
+            ? `Zone "${editor.name.trim()}" created.`
+            : `Unit "${editor.name.trim()}" added.`,
         )
       }
       setEditor(null)
-    } catch (caught) {
-      setError(getErrorMessage(caught))
+    } catch (err) {
+      setError(getErrorMessage(err))
+    }
+  }
+
+  async function handleToggleMaintenance(unit: ResourceRow) {
+    setError(null)
+    setNotice(null)
+    const nextStatus =
+      unit.operational_status === "maintenance" ? "operational" : "maintenance"
+    try {
+      await updateMutation.mutateAsync({
+        resourceId: unit.id,
+        values: { operational_status: nextStatus },
+      })
+      setNotice(
+        nextStatus === "maintenance"
+          ? `${unit.name} marked under maintenance.`
+          : `${unit.name} restored to operational.`,
+      )
+    } catch (err) {
+      setError(getErrorMessage(err))
+    }
+  }
+
+  async function handleQuickZoneUpdate(
+    zone: ResourceRow,
+    patch: Partial<{
+      container_booking_mode: BookingMode
+      auto_fallback_on_maintenance: boolean
+    }>,
+  ) {
+    setError(null)
+    setNotice(null)
+    try {
+      await updateMutation.mutateAsync({
+        resourceId: zone.id,
+        values: patch,
+      })
+      setNotice(`Updated ${zone.name} settings.`)
+    } catch (err) {
+      setError(getErrorMessage(err))
     }
   }
 
   async function handleDelete(resource: ResourceRow) {
-    const childCount = childrenByParent.get(resource.id)?.length ?? 0
-    const confirmed = window.confirm(
-      childCount > 0
-        ? `Delete “${resource.name}” and its ${childCount} nested resource(s)? This cannot be undone.`
-        : `Delete “${resource.name}”? This cannot be undone.`,
-    )
-    if (!confirmed) return
     setError(null)
     setNotice(null)
     try {
       await deleteMutation.mutateAsync(resource.id)
-      setNotice(`${resource.name} deleted.`)
-    } catch (caught) {
-      setError(getErrorMessage(caught))
+      setNotice(`Removed "${resource.name}".`)
+      if (editor?.resourceId === resource.id) setEditor(null)
+    } catch (err) {
+      setError(getErrorMessage(err))
     }
   }
 
-  if (!venue) return null
+  if (venues.length === 0) {
+    return (
+      <EmptyState
+        title="No venues yet"
+        description="Create your venue first, then design Zones and Bookable Units here."
+      />
+    )
+  }
 
   return (
-    <div className="grid gap-6">
-      {error ? <Notice tone="error" title="Could not save changes">{error}</Notice> : null}
-      {notice ? <Notice tone="success" title="Inventory updated">{notice}</Notice> : null}
-
-      <Card>
-        <CardHeader className="border-b">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="flex size-10 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
-                <Layers className="size-5" />
-              </span>
-              <div>
-                <CardTitle>Layout designer</CardTitle>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Build flat assets or group them into rooms and zones.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              {pro ? (
-                <Badge variant="secondary" className="gap-1">
-                  <Crown className="size-3" />
-                  Pro tools on
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="gap-1">
-                  <Crown className="size-3" />
-                  Pro tools locked
-                </Badge>
-              )}
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="grid gap-4 pt-6">
-          <div className="grid gap-2 sm:max-w-sm">
-            <Label htmlFor="resource-venue">Venue</Label>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-[#18181B] p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-3">
+          {venues.length > 1 ? (
             <Select
-              value={venue.id}
+              value={venue?.id}
               onValueChange={(value) => {
                 setVenueId(value)
                 setEditor(null)
-                setError(null)
-                setNotice(null)
               }}
-              disabled={venues.length < 2}
             >
-              <SelectTrigger className="h-11 w-full">
-                <SelectValue placeholder="Choose venue" />
+              <SelectTrigger className="w-[240px] bg-[#222226]">
+                <SelectValue placeholder="Select venue" />
               </SelectTrigger>
               <SelectContent>
-                {venues.map((option) => (
-                  <SelectItem key={option.id} value={option.id}>
-                    {option.name}
+                {venues.map((v) => (
+                  <SelectItem key={v.id} value={v.id}>
+                    {v.name}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => startAdd("asset")}>
-              <Plus />
-              Add asset
-            </Button>
-            <Button variant="outline" onClick={() => startAdd("room")}>
-              <DoorOpen />
-              Add room / zone
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+          ) : (
+            <div>
+              <p className="text-sm font-semibold">{venue?.name}</p>
+              <p className="text-xs text-muted-foreground">
+                2-Level Inventory: Zones & Standalone Bookable Units
+              </p>
+            </div>
+          )}
+        </div>
 
-      {editor ? (
-        <ResourceEditorCard
-          editor={editor}
-          pro={pro}
-          venueName={venue.name}
-          rooms={roomOptions}
-          categoryOptions={categoryOptions}
-          isPending={isPending}
-          onChange={setEditor}
-          onCancel={() => setEditor(null)}
-          onSubmit={handleSubmit}
-        />
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => startAdd("zone")}>
+            <DoorOpen className="size-4" />+ Add Zone / Room
+          </Button>
+          <Button type="button" size="sm" onClick={() => startAdd("unit")}>
+            <Plus className="size-4" />+ Add Bookable Unit
+          </Button>
+        </div>
+      </div>
+
+      {error ? <Notice tone="error" title="Action failed">{error}</Notice> : null}
+      {notice ? <Notice tone="success" title="Saved">{notice}</Notice> : null}
+
+      {maintenanceBookingAlerts.length > 0 ? (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-amber-200">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-400" />
+            <div className="space-y-2">
+              <div>
+                <p className="text-sm font-semibold text-amber-100">
+                  Maintenance Reassignment Needed (Deadline: 2h before kickoff)
+                </p>
+                <p className="text-xs text-amber-200/80">
+                  These confirmed/pending bookings are more than 24h away on units currently marked under maintenance. Reassign or cancel at least 2 hours before kickoff.
+                </p>
+              </div>
+              <ul className="space-y-1.5 text-xs">
+                {maintenanceBookingAlerts.map(({ booking, resourceName, deadlineIso }) => (
+                  <li
+                    key={booking.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-[#121212]/70 px-3 py-2"
+                  >
+                    <span>
+                      <strong className="font-mono">{booking.booking_ref}</strong> —{" "}
+                      {resourceName}
+                    </span>
+                    <span className="tabular-nums text-amber-300">
+                      Reassign by {deadlineIso}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
       ) : null}
 
-      <div className="grid gap-4">
-        {roots.length === 0 ? (
-          <EmptyState
-            title="No resources yet"
-            description="Add your first asset, or create a room and nest assets inside it."
-            action={<Button onClick={() => startAdd("asset")}><Plus />Add asset</Button>}
-          />
+      {editor ? (
+        <Card className="border-primary/40 bg-[#18181B]">
+          <CardHeader className="flex flex-row items-center justify-between border-b border-white/[0.08] pb-3">
+            <CardTitle className="text-base">
+              {editor.resourceId
+                ? `Edit ${editor.mode === "zone" ? "Zone / Room" : "Bookable Unit"}`
+                : editor.mode === "zone"
+                  ? "New Zone / Room"
+                  : "New Bookable Unit"}
+            </CardTitle>
+            <Button type="button" size="icon-xs" variant="ghost" onClick={() => setEditor(null)}>
+              <X className="size-4" />
+            </Button>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="res-name">
+                    {editor.mode === "zone" ? "Zone / Room Name" : "Unit Name"}
+                  </Label>
+                  <Input
+                    id="res-name"
+                    placeholder={editor.mode === "zone" ? "VIP Gaming Hall" : "PC Station 01"}
+                    value={editor.name}
+                    onChange={(e) =>
+                      setEditor((p) => (p ? { ...p, name: e.target.value } : p))
+                    }
+                    className="bg-[#222226]"
+                  />
+                </div>
+
+                {editor.mode === "unit" ? (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="res-category">Category</Label>
+                      <Input
+                        id="res-category"
+                        list="khel-resource-categories"
+                        placeholder="PC, Snooker, Cricket Pitch"
+                        value={editor.category}
+                        onChange={(e) =>
+                          setEditor((p) => (p ? { ...p, category: e.target.value } : p))
+                        }
+                        className="bg-[#222226]"
+                      />
+                      <datalist id="khel-resource-categories">
+                        {categorySuggestions.map((cat) => (
+                          <option key={cat} value={cat} />
+                        ))}
+                      </datalist>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="res-rate">Hourly Rate (PKR)</Label>
+                      <Input
+                        id="res-rate"
+                        type="number"
+                        min={1}
+                        step="50"
+                        placeholder="600"
+                        value={editor.rate}
+                        onChange={(e) =>
+                          setEditor((p) => (p ? { ...p, rate: e.target.value } : p))
+                        }
+                        className="bg-[#222226] tabular-nums"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <Label>Placement</Label>
+                      <Select
+                        value={editor.parentId || "__standalone__"}
+                        onValueChange={(val) =>
+                          setEditor((p) =>
+                            p
+                              ? { ...p, parentId: val === "__standalone__" ? "" : val }
+                              : p,
+                          )
+                        }
+                      >
+                        <SelectTrigger className="bg-[#222226]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__standalone__">
+                            Standalone Unit (Venue Root)
+                          </SelectItem>
+                          {zones.map((z) => (
+                            <SelectItem key={z.id} value={z.id}>
+                              Inside Zone: {z.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="res-cap">Capacity (optional)</Label>
+                      <Input
+                        id="res-cap"
+                        type="number"
+                        min={1}
+                        placeholder="1"
+                        value={editor.capacity}
+                        onChange={(e) =>
+                          setEditor((p) => (p ? { ...p, capacity: e.target.value } : p))
+                        }
+                        className="bg-[#222226] tabular-nums"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label>Zone Booking Mode</Label>
+                      <Select
+                        value={editor.containerBookingMode}
+                        onValueChange={(val) =>
+                          setEditor((p) =>
+                            p
+                              ? {
+                                  ...p,
+                                  containerBookingMode:
+                                    val === "bundle_only" ? "bundle_only" : "hybrid",
+                                }
+                              : p,
+                          )
+                        }
+                      >
+                        <SelectTrigger className="bg-[#222226]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="hybrid">Hybrid (Units or Full Zone)</SelectItem>
+                          <SelectItem value="bundle_only">Bundle Only (Full Zone)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label>Bundle Discount</Label>
+                      <Select
+                        value={editor.bundleDiscountType}
+                        onValueChange={(val) =>
+                          setEditor((p) =>
+                            p
+                              ? {
+                                  ...p,
+                                  bundleDiscountType:
+                                    val === "percentage" || val === "fixed" ? val : "none",
+                                }
+                              : p,
+                          )
+                        }
+                      >
+                        <SelectTrigger className="bg-[#222226]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">No Discount</SelectItem>
+                          <SelectItem value="percentage">Percentage (%)</SelectItem>
+                          <SelectItem value="fixed">Fixed PKR Off</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {editor.bundleDiscountType !== "none" ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="res-discount-val">
+                          {editor.bundleDiscountType === "percentage"
+                            ? "Discount (%)"
+                            : "Discount (PKR)"}
+                        </Label>
+                        <Input
+                          id="res-discount-val"
+                          type="number"
+                          min={0}
+                          max={editor.bundleDiscountType === "percentage" ? 99 : undefined}
+                          step={editor.bundleDiscountType === "percentage" ? "1" : "50"}
+                          value={editor.bundleDiscountValue}
+                          onChange={(e) =>
+                            setEditor((p) =>
+                              p ? { ...p, bundleDiscountValue: e.target.value } : p,
+                            )
+                          }
+                          className="bg-[#222226] tabular-nums"
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="flex items-center sm:col-span-2 lg:col-span-3">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={editor.autoFallbackOnMaintenance}
+                          onChange={(e) =>
+                            setEditor((p) =>
+                              p
+                                ? { ...p, autoFallbackOnMaintenance: e.target.checked }
+                                : p,
+                            )
+                          }
+                          className="accent-primary"
+                        />
+                        Auto-switch Bundle Only to Hybrid if a child unit goes under maintenance
+                      </label>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setEditor(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={isPending}>
+                  {isPending ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
+                  {editor.resourceId ? "Save Changes" : "Create"}
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+            <Layers className="size-4" />
+            Zones & Rooms ({zones.length})
+          </h3>
+        </div>
+
+        {zones.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/10 bg-[#18181B]/60 p-6 text-center text-xs text-muted-foreground">
+            No Zones created yet. Click <strong>+ Add Zone / Room</strong> to group units into a bookable hall or room with optional bundle discounts.
+          </div>
         ) : (
-          roots.map((resource) => (
-            <ResourceTreeCard
-              key={resource.id}
-              resource={resource}
-              nested={childrenByParent.get(resource.id) ?? []}
-              pro={pro}
-              isPending={isPending}
-              onEdit={startEdit}
-              onDelete={handleDelete}
-              onAddChild={(parentId) => startAdd("asset", parentId)}
-            />
-          ))
+          <div className="grid gap-4">
+            {zones.map((zone) => {
+              const children = childrenByZone.get(zone.id) ?? []
+              const rateInfo = computeZoneBundleRate(zone, children)
+              const hasMaintenanceChild = children.some(
+                (c) => c.operational_status === "maintenance",
+              )
+              const bundleBlocked =
+                zone.container_booking_mode === "bundle_only" &&
+                !zone.auto_fallback_on_maintenance &&
+                hasMaintenanceChild
+
+              return (
+                <Card key={zone.id} className="border-white/10 bg-[#18181B]">
+                  <CardHeader className="space-y-3 border-b border-white/[0.08] pb-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <CardTitle className="text-base font-semibold">{zone.name}</CardTitle>
+                          <Badge
+                            variant={
+                              zone.container_booking_mode === "bundle_only"
+                                ? "default"
+                                : "secondary"
+                            }
+                            className="text-[11px]"
+                          >
+                            {zone.container_booking_mode === "bundle_only"
+                              ? "Bundle Only"
+                              : "Hybrid"}
+                          </Badge>
+                          {zone.bundle_discount_type !== "none" &&
+                          Number(zone.bundle_discount_value) > 0 ? (
+                            <Badge
+                              variant="outline"
+                              className="border-emerald-500/40 text-[11px] tabular-nums text-emerald-400"
+                            >
+                              {zone.bundle_discount_type === "percentage"
+                                ? `${zone.bundle_discount_value}% Bundle Off`
+                                : `${formatCurrency(zone.bundle_discount_value)} Bundle Off`}
+                            </Badge>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                          <span className="tabular-nums">
+                            {children.length} unit{children.length === 1 ? "" : "s"} (
+                            {rateInfo.operationalCount} operational)
+                          </span>
+                          {rateInfo.valid ? (
+                            <span className="font-semibold tabular-nums text-foreground">
+                              Bundle Rate: {formatCurrency(rateInfo.finalRate)}/hr
+                              {rateInfo.baseSum > rateInfo.finalRate ? (
+                                <span className="ml-1.5 line-through text-muted-foreground">
+                                  {formatCurrency(rateInfo.baseSum)}
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : (
+                            <span className="text-amber-400">
+                              Add operational units to calculate bundle rate
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => startAdd("unit", zone.id)}
+                          disabled={isPending}
+                        >
+                          <Plus className="size-3.5" />
+                          Add Unit
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() =>
+                            handleQuickZoneUpdate(zone, {
+                              container_booking_mode:
+                                zone.container_booking_mode === "bundle_only"
+                                  ? "hybrid"
+                                  : "bundle_only",
+                            })
+                          }
+                          disabled={isPending}
+                        >
+                          Switch to{" "}
+                          {zone.container_booking_mode === "bundle_only"
+                            ? "Hybrid"
+                            : "Bundle Only"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => startEdit(zone)}
+                          disabled={isPending}
+                        >
+                          <Pencil className="size-3" />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          className="text-destructive hover:text-destructive"
+                          onClick={() => handleDelete(zone)}
+                          disabled={isPending}
+                        >
+                          <Trash2 className="size-3" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    {bundleBlocked ? (
+                      <div className="flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
+                        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-400" />
+                        <div>
+                          <p className="font-semibold text-red-100">
+                            Bundle Blocked by Maintenance
+                          </p>
+                          <p className="text-red-200/80">
+                            This Zone is set to Bundle Only with auto-fallback disabled, and at least one child unit is under maintenance. New bundle holds are blocked until repaired or switched to Hybrid.
+                          </p>
+                        </div>
+                      </div>
+                    ) : null}
+                  </CardHeader>
+
+                  <CardContent className="pt-4">
+                    {children.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-white/10 p-4 text-center text-xs text-muted-foreground">
+                        No units inside {zone.name} yet. Click <strong>Add Unit</strong> above.
+                      </p>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {children.map((unit) => (
+                          <UnitTile
+                            key={unit.id}
+                            unit={unit}
+                            disabled={isPending}
+                            onEdit={() => startEdit(unit)}
+                            onDelete={() => handleDelete(unit)}
+                            onToggleMaintenance={() => handleToggleMaintenance(unit)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )
+            })}
+          </div>
         )}
       </div>
+
+      <div className="space-y-3">
+        <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+          <Boxes className="size-4" />
+          Standalone Units ({standaloneUnits.length})
+        </h3>
+        {standaloneUnits.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/10 bg-[#18181B]/60 p-6 text-center text-xs text-muted-foreground">
+            No standalone units. Add units directly at the venue root when they do not belong inside a Zone.
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {standaloneUnits.map((unit) => (
+              <UnitTile
+                key={unit.id}
+                unit={unit}
+                disabled={isPending}
+                onEdit={() => startEdit(unit)}
+                onDelete={() => handleDelete(unit)}
+                onToggleMaintenance={() => handleToggleMaintenance(unit)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {venue ? <VenueExtrasManager venueId={venue.id} resources={venue.resources} /> : null}
     </div>
   )
 }
 
-function ResourceEditorCard({
-  editor,
-  pro,
-  venueName,
-  rooms,
-  categoryOptions,
-  isPending,
-  onChange,
-  onCancel,
-  onSubmit,
-}: {
-  editor: EditorState
-  pro: boolean
-  venueName: string
-  rooms: ResourceRow[]
-  categoryOptions: string[]
-  isPending: boolean
-  onChange: (next: EditorState) => void
-  onCancel: () => void
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void
-}) {
-  const isRoom = editor.mode === "room"
-  const parentRoom = editor.parentId
-    ? rooms.find((room) => room.id === editor.parentId)
-    : undefined
-
-  return (
-    <Card className="border-primary/30">
-      <CardHeader className="border-b">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              {isRoom ? <DoorOpen className="size-5" /> : <Boxes className="size-5" />}
-            </span>
-            <div>
-              <CardTitle>
-                {editor.resourceId ? "Edit" : "New"} {isRoom ? "room / zone" : "asset"}
-              </CardTitle>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {isRoom
-                  ? `Grouped inventory in ${venueName}. Customers book the assets inside it.`
-                  : parentRoom
-                    ? `Nested inside “${parentRoom.name}”.`
-                    : `A standalone bookable unit in ${venueName}.`}
-              </p>
-            </div>
-          </div>
-          <Button variant="ghost" size="icon-sm" aria-label="Close editor" onClick={onCancel}>
-            <X />
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="pt-6">
-        <form className="grid gap-5" onSubmit={onSubmit}>
-          <div className="grid gap-5 sm:grid-cols-2">
-            <div className="grid gap-2">
-              <Label htmlFor="resource-name">Name</Label>
-              <Input
-                id="resource-name"
-                value={editor.name}
-                onChange={(event) => onChange({ ...editor, name: event.target.value })}
-                placeholder={isRoom ? "VIP Room" : "PC 1"}
-                className="h-11"
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="resource-category">Category</Label>
-              <Input
-                id="resource-category"
-                list="resource-category-options"
-                value={editor.category}
-                onChange={(event) => onChange({ ...editor, category: event.target.value })}
-                placeholder="Gaming"
-                className="h-11"
-              />
-              <datalist id="resource-category-options">
-                {categoryOptions.map((category) => (
-                  <option key={category} value={category} />
-                ))}
-              </datalist>
-            </div>
-          </div>
-          <div className="grid gap-5 sm:grid-cols-2">
-            <div className="grid gap-2">
-              <Label htmlFor="resource-rate">Hourly rate (PKR)</Label>
-              <Input
-                id="resource-rate"
-                inputMode="numeric"
-                value={editor.rate}
-                onChange={(event) => onChange({ ...editor, rate: event.target.value })}
-                placeholder="800"
-                className="h-11"
-              />
-            </div>
-            {!isRoom ? (
-              <div className="grid gap-2">
-                <Label htmlFor="resource-parent">Nested inside</Label>
-                <Select
-                  value={editor.parentId || "none"}
-                  onValueChange={(value) =>
-                    onChange({ ...editor, parentId: value === "none" ? "" : value })
-                  }
-                >
-                  <SelectTrigger id="resource-parent" className="h-11 w-full">
-                    <SelectValue placeholder="Standalone" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Standalone (no room)</SelectItem>
-                    {rooms
-                      .filter((room) => room.id !== editor.resourceId)
-                      .map((room) => (
-                        <SelectItem key={room.id} value={room.id}>
-                          {room.name}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="rounded-xl border bg-muted/40 p-4">
-            <div className="flex items-center gap-2">
-              <Crown className={cn("size-4", pro ? "text-primary" : "text-muted-foreground")} />
-              <p className="text-sm font-semibold">Advanced pricing metadata</p>
-              {!pro ? <Badge variant="outline">Pro</Badge> : null}
-            </div>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {pro
-                ? "Optional fields used by packages, capacity limits, and night-owl pricing."
-                : "Upgrade this venue to Pro to set capacity and a booking model."}
-            </p>
-            <div className="mt-4 grid gap-5 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label htmlFor="resource-capacity">Capacity</Label>
-                <Input
-                  id="resource-capacity"
-                  inputMode="numeric"
-                  value={editor.capacity}
-                  onChange={(event) => onChange({ ...editor, capacity: event.target.value })}
-                  placeholder="4"
-                  className="h-11"
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="resource-model">Booking model</Label>
-                <Input
-                  id="resource-model"
-                  value={editor.bookingModel}
-                  onChange={(event) => onChange({ ...editor, bookingModel: event.target.value })}
-                  placeholder="hourly"
-                  disabled={!pro}
-                  className="h-11"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={isPending}>
-              {isPending ? <LoaderCircle className="animate-spin" /> : <Pencil />}
-              {editor.resourceId ? "Save changes" : isRoom ? "Create room" : "Add asset"}
-            </Button>
-            <Button type="button" variant="outline" onClick={onCancel}>
-              Cancel
-            </Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
-  )
-}
-
-function ResourceTreeCard({
-  resource,
-  nested,
-  pro,
-  isPending,
+function UnitTile({
+  unit,
+  disabled,
   onEdit,
   onDelete,
-  onAddChild,
+  onToggleMaintenance,
 }: {
-  resource: ResourceRow
-  nested: ResourceRow[]
-  pro: boolean
-  isPending: boolean
-  onEdit: (resource: ResourceRow) => void
-  onDelete: (resource: ResourceRow) => void
-  onAddChild: (parentId: string) => void
+  unit: ResourceRow
+  disabled: boolean
+  onEdit: () => void
+  onDelete: () => void
+  onToggleMaintenance: () => void
 }) {
-  const isRoom = nested.length > 0
-  const metadata = readMetadata(resource)
+  const isMaintenance = unit.operational_status === "maintenance"
+  const capacity = readCapacity(unit)
 
   return (
-    <Card>
-      <CardHeader className="border-b">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-muted">
-              {isRoom ? <DoorOpen className="size-4" /> : <Boxes className="size-4" />}
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <CardTitle className="text-base">{resource.name}</CardTitle>
-                {isRoom ? <Badge variant="secondary">Room · {nested.length}</Badge> : null}
-                {resource.is_active === false ? <Badge variant="destructive">Inactive</Badge> : null}
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {resource.category ?? "Category not set"} · {formatCurrency(resource.hourly_rate)}/hr
-                {metadata.capacity !== undefined ? ` · seats ${metadata.capacity}` : ""}
-                {metadata.booking_model ? ` · ${metadata.booking_model}` : ""}
-              </p>
+    <div
+      className={cn(
+        "flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-colors",
+        isMaintenance
+          ? "border-amber-500/40 bg-amber-500/[0.06]"
+          : "border-white/[0.08] bg-[#121212]",
+      )}
+    >
+      <div className="space-y-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">{unit.name}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {unit.category ? (
+                <Badge variant="outline" className="text-[10px]">
+                  {unit.category}
+                </Badge>
+              ) : null}
+              {capacity ? (
+                <Badge variant="secondary" className="text-[10px] tabular-nums">
+                  Cap {capacity}
+                </Badge>
+              ) : null}
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {isRoom ? (
-              <Button size="sm" variant="outline" onClick={() => onAddChild(resource.id)}>
-                <Plus />
-                Add asset inside
-              </Button>
-            ) : null}
-            <Button size="sm" variant="outline" onClick={() => onEdit(resource)}>
-              <Pencil />
-              Edit
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-destructive hover:bg-destructive/5"
-              disabled={isPending}
-              onClick={() => onDelete(resource)}
-            >
-              <Trash2 />
-              Delete
-            </Button>
-          </div>
+          <span className="shrink-0 text-sm font-semibold tabular-nums text-primary">
+            {formatCurrency(unit.hourly_rate)}
+            <span className="text-[11px] font-normal text-muted-foreground">/hr</span>
+          </span>
         </div>
-      </CardHeader>
-      {isRoom ? (
-        <CardContent className="grid gap-2 pt-5">
-          {nested.map((child) => {
-            const childMetadata = readMetadata(child)
-            return (
-              <div
-                key={child.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-3 pl-5"
-              >
-                <div className="flex items-center gap-2">
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                  <Building2 className="size-4 text-muted-foreground" />
-                  <div>
-                    <p className="text-sm font-semibold">{child.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {child.category ?? "Category not set"} ·{" "}
-                      {formatCurrency(child.hourly_rate)}/hr
-                      {childMetadata.capacity !== undefined
-                        ? ` · seats ${childMetadata.capacity}`
-                        : ""}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <Button size="sm" variant="ghost" onClick={() => onEdit(child)}>
-                    <Pencil />
-                    Edit
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-destructive hover:bg-destructive/5"
-                    disabled={isPending}
-                    onClick={() => onDelete(child)}
-                  >
-                    <Trash2 />
-                    Delete
-                  </Button>
-                </div>
-              </div>
-            )
-          })}
-          {!pro ? (
-            <p className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-              <Crown className="size-3" />
-              Capacity and booking model on nested assets are Pro features.
-            </p>
-          ) : null}
-        </CardContent>
-      ) : null}
-    </Card>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2.5">
+        <Button
+          type="button"
+          size="xs"
+          variant={isMaintenance ? "outline" : "ghost"}
+          className={cn(
+            "text-[11px]",
+            isMaintenance
+              ? "border-amber-500/40 text-amber-300 hover:bg-amber-500/15"
+              : "text-emerald-400 hover:text-emerald-300",
+          )}
+          onClick={onToggleMaintenance}
+          disabled={disabled}
+        >
+          {isMaintenance ? (
+            <>
+              <Wrench className="size-3" />
+              Maintenance
+            </>
+          ) : (
+            <>
+              <CheckCircle2 className="size-3" />
+              Operational
+            </>
+          )}
+        </Button>
+
+        <div className="flex items-center gap-1">
+          <Button type="button" size="xs" variant="ghost" onClick={onEdit} disabled={disabled}>
+            <Pencil className="size-3" />
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="text-destructive hover:text-destructive"
+            onClick={onDelete}
+            disabled={disabled}
+          >
+            <Trash2 className="size-3" />
+          </Button>
+        </div>
+      </div>
+    </div>
   )
 }

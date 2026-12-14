@@ -163,6 +163,7 @@ describe("Partner Venue Setup: Nested Resources & Publish Gating", () => {
         name: "VIP Gaming Zone",
         category: "Gaming",
         hourly_rate: 5000,
+        is_zone: true,
         metadata: { capacity: 8 },
       })
       .select("id, parent_id")

@@ -10,11 +10,13 @@ import {
   fetchHoldLogs,
   fetchHoldLogsCountThisWeek,
   fetchNearbyVenues,
+  fetchPublicVenueExtras,
   fetchPublishedVenues,
   fetchSlots,
   fetchSlotsForCourts,
   fetchVenueBySlug,
   fetchVenueResources,
+  holdResourceTime,
   holdSlot,
   type AvailableTimeChip,
   type HoldLogRow,
@@ -146,6 +148,30 @@ export function useCustomerBookingByRef(userId: string | null, bookingRef: strin
 }
 
 /* ------------------------------ mutations ------------------------------- */
+
+export function usePublicVenueExtras(venueId: string | null) {
+  return useQuery({
+    queryKey: ["public", "extras", venueId],
+    queryFn: () => fetchPublicVenueExtras(venueId as string),
+    enabled: Boolean(venueId),
+  })
+}
+
+export function useHoldResourceTimeMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: {
+      resourceId: string
+      startTime: string
+      endTime: string
+      userId: string
+    }) => holdResourceTime(params),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["time-chips"] })
+      void queryClient.invalidateQueries({ queryKey: ["hold-logs"] })
+    },
+  })
+}
 
 export function useUpdateProfileMutation() {
   const queryClient = useQueryClient()

@@ -15,9 +15,18 @@ const timestampSchema = z
     message: "Must be a valid ISO-8601 timestamp",
   });
 
+const extraSelectionSchema = z.object({
+  extra_id: z.string().uuid("extra_id must be a valid UUID"),
+  quantity: z.number().int().min(1).max(100),
+});
+
 const holdByIdSchema = z.object({
-  hold_id: z.string().uuid("hold_id must be a valid UUID"),
+  hold_id: z.string().uuid("hold_id must be a valid UUID").optional(),
+  hold_log_id: z.string().uuid("hold_log_id must be a valid UUID").optional(),
   user_id: z.string().uuid("user_id must be a valid UUID").optional(),
+  extras: z.array(extraSelectionSchema).optional(),
+}).refine((d) => Boolean(d.hold_id || d.hold_log_id), {
+  message: "hold_id or hold_log_id is required",
 });
 
 const holdByWindowSchema = z.object({
@@ -25,6 +34,7 @@ const holdByWindowSchema = z.object({
   start_time: timestampSchema,
   end_time: timestampSchema,
   user_id: z.string().uuid("user_id must be a valid UUID").optional(),
+  extras: z.array(extraSelectionSchema).optional(),
 });
 
 const requestSchema = z.union([holdByIdSchema, holdByWindowSchema]);
@@ -53,6 +63,9 @@ interface ResourceWithVenue {
   category: string | null;
   hourly_rate: number | string;
   is_active: boolean | null;
+  is_zone: boolean;
+  operational_status: string;
+  container_booking_mode: string;
   metadata: Record<string, unknown> | null;
   venue: VenueSummary;
 }
@@ -187,6 +200,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
         category,
         hourly_rate,
         is_active,
+        is_zone,
+        operational_status,
+        container_booking_mode,
         metadata,
         venue:venues!inner (
           id,
@@ -198,8 +214,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     let holdQuery = supabaseAdmin.from("hold_logs").select(holdSelect);
 
-    if ("hold_id" in input) {
-      holdQuery = holdQuery.eq("id", input.hold_id);
+    if ("hold_id" in input || "hold_log_id" in input) {
+      const targetHoldId = ("hold_id" in input ? input.hold_id : undefined) ??
+        ("hold_log_id" in input ? input.hold_log_id : undefined);
+      holdQuery = holdQuery.eq("id", targetHoldId!);
     } else {
       const startMs = Date.parse(input.start_time);
       const endMs = Date.parse(input.end_time);
@@ -249,21 +267,44 @@ Deno.serve(async (req: Request): Promise<Response> => {
       throw new HttpError(409, "This resource is currently inactive");
     }
 
+    if (resource.operational_status === "maintenance") {
+      throw new HttpError(409, "This resource is currently under maintenance");
+    }
+
     if (resource.venue.status !== "published") {
       throw new HttpError(409, "This venue is not currently accepting bookings");
     }
 
-    // 6. Validate hold time window & compute price from resource.hourly_rate
+    if (resource.parent_id) {
+      const { data: parentZone, error: parentErr } = await supabaseAdmin
+        .from("resources")
+        .select("id, is_active, operational_status, container_booking_mode")
+        .eq("id", resource.parent_id)
+        .single();
+
+      if (parentErr || !parentZone) {
+        throw new HttpError(409, "Parent zone could not be verified");
+      }
+      if (parentZone.is_active === false) {
+        throw new HttpError(409, "Parent zone is currently inactive");
+      }
+      if (parentZone.operational_status === "maintenance") {
+        throw new HttpError(409, "Parent zone is currently under maintenance");
+      }
+      if (parentZone.container_booking_mode === "bundle_only") {
+        throw new HttpError(409, "Individual units in a bundle-only zone cannot be booked separately");
+      }
+    }
+
     const holdStartMs = Date.parse(hold.start_time);
     const holdEndMs = Date.parse(hold.end_time);
     if (Number.isNaN(holdStartMs) || Number.isNaN(holdEndMs) || holdEndMs <= holdStartMs) {
       throw new HttpError(400, "Hold has an invalid time window");
     }
 
-    // Ensure no paid booking already occupies this resource or its hierarchy for this window
     const { data: childResources, error: childErr } = await supabaseAdmin
       .from("resources")
-      .select("id")
+      .select("id, operational_status")
       .eq("parent_id", hold.resource_id);
 
     if (childErr) {
@@ -278,6 +319,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     for (const child of childResources ?? []) {
       if (typeof child.id === "string") {
         relatedIds.add(child.id);
+      }
+      if (
+        resource.is_zone &&
+        resource.container_booking_mode === "bundle_only" &&
+        child.operational_status === "maintenance"
+      ) {
+        throw new HttpError(409, "Zone bundle is unavailable while a unit is under maintenance");
       }
     }
 
@@ -301,13 +349,100 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     const durationHours = (holdEndMs - holdStartMs) / (1000 * 60 * 60);
-    const hourlyRate = Number(resource.hourly_rate);
+    const { data: computedHourlyRate, error: rateErr } = await supabaseAdmin.rpc(
+      "calculate_resource_hourly_rate",
+      { p_resource_id: hold.resource_id },
+    );
 
+    if (rateErr) {
+      throw new HttpError(400, rateErr.message || "Resource pricing is not configured");
+    }
+
+    const hourlyRate = Number(computedHourlyRate);
     if (!Number.isFinite(hourlyRate) || hourlyRate <= 0) {
       throw new HttpError(400, "Resource pricing is not configured");
     }
 
-    const totalAmount = roundCurrency(hourlyRate * durationHours);
+    const resourceSubtotal = roundCurrency(hourlyRate * durationHours);
+
+    const requestedExtras = input.extras ?? [];
+    const mergedExtras = new Map<string, number>();
+    for (const item of requestedExtras) {
+      mergedExtras.set(item.extra_id, (mergedExtras.get(item.extra_id) ?? 0) + item.quantity);
+    }
+
+    type PreparedExtra = {
+      extra_id: string;
+      quantity: number;
+      unit_price_snapshot: number;
+      billing_type_snapshot: "per_hour" | "flat";
+      line_total: number;
+    };
+    const preparedExtras: PreparedExtra[] = [];
+    let extrasSubtotal = 0;
+
+    if (mergedExtras.size > 0) {
+      const extraIds = Array.from(mergedExtras.keys());
+      const { data: extraRows, error: extrasErr } = await supabaseAdmin
+        .from("venue_extras")
+        .select("id, venue_id, price, billing_type, scope, is_active")
+        .in("id", extraIds);
+
+      if (extrasErr) {
+        throw new HttpError(500, "Failed to load selected extras");
+      }
+
+      const extrasById = new Map((extraRows ?? []).map((row) => [row.id as string, row]));
+      const scopeTargets = [hold.resource_id];
+      if (resource.parent_id) {
+        scopeTargets.push(resource.parent_id);
+      }
+
+      const { data: scopedLinks, error: linkErr } = await supabaseAdmin
+        .from("resource_extras")
+        .select("resource_id, extra_id")
+        .in("resource_id", scopeTargets)
+        .in("extra_id", extraIds);
+
+      if (linkErr) {
+        throw new HttpError(500, "Failed to verify extra scoping");
+      }
+
+      const allowedScopedExtras = new Set(
+        (scopedLinks ?? []).map((link) => link.extra_id as string),
+      );
+
+      for (const [extraId, quantity] of mergedExtras.entries()) {
+        const extra = extrasById.get(extraId);
+        if (!extra || extra.venue_id !== resource.venue_id || extra.is_active !== true) {
+          throw new HttpError(400, "Selected extra is unavailable for this venue");
+        }
+        if (extra.scope === "selected_resources" && !allowedScopedExtras.has(extraId)) {
+          throw new HttpError(400, "Selected extra is not available for this resource");
+        }
+        const unitPrice = Number(extra.price);
+        const billingType = extra.billing_type === "per_hour" ? "per_hour" : "flat";
+        const lineTotal =
+          billingType === "per_hour"
+            ? roundCurrency(unitPrice * durationHours * quantity)
+            : roundCurrency(unitPrice * quantity);
+
+        if (lineTotal <= 0) {
+          throw new HttpError(400, "Selected extra produces a zero line total for this duration");
+        }
+
+        extrasSubtotal = roundCurrency(extrasSubtotal + lineTotal);
+        preparedExtras.push({
+          extra_id: extraId,
+          quantity,
+          unit_price_snapshot: unitPrice,
+          billing_type_snapshot: billingType,
+          line_total: lineTotal,
+        });
+      }
+    }
+
+    const totalAmount = roundCurrency(resourceSubtotal + extrasSubtotal);
     if (totalAmount <= 0) {
       throw new HttpError(400, "Calculated booking amount must be greater than zero");
     }
@@ -327,6 +462,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .eq("start_time", hold.start_time)
       .eq("end_time", hold.end_time)
       .eq("payment_status", "pending")
+      .in("status", ["confirmed", "pending"])
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -374,12 +510,61 @@ Deno.serve(async (req: Request): Promise<Response> => {
         .select("id, booking_ref")
         .single();
 
-      if (bookingErr || !newBooking) {
-        throw new HttpError(500, bookingErr?.message || "Failed to create pending booking");
-      }
+      if (bookingErr?.code === "23505") {
+        const { data: winner, error: winnerErr } = await supabaseAdmin
+          .from("bookings")
+          .select("id, booking_ref")
+          .eq("customer_id", user.id)
+          .eq("resource_id", hold.resource_id)
+          .eq("start_time", hold.start_time)
+          .eq("end_time", hold.end_time)
+          .eq("payment_status", "pending")
+          .in("status", ["confirmed", "pending"])
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .single();
 
-      bookingId = newBooking.id;
-      bookingRef = newBooking.booking_ref;
+        if (winnerErr || !winner) {
+          throw new HttpError(500, "Failed to resolve concurrent pending booking");
+        }
+        bookingId = winner.id;
+        bookingRef = winner.booking_ref;
+
+        await supabaseAdmin
+          .from("bookings")
+          .update({
+            total_charged: totalAmount,
+            commission_amount_snapshot: commissionAmount,
+            venue_payout_amount: venuePayout,
+          })
+          .eq("id", bookingId);
+      } else if (bookingErr || !newBooking) {
+        throw new HttpError(500, bookingErr?.message || "Failed to create pending booking");
+      } else {
+        bookingId = newBooking.id;
+        bookingRef = newBooking.booking_ref;
+      }
+    }
+
+    const { error: clearExtrasErr } = await supabaseAdmin
+      .from("booking_extras")
+      .delete()
+      .eq("booking_id", bookingId);
+
+    if (clearExtrasErr) {
+      throw new HttpError(500, "Failed to update booking extras");
+    }
+
+    if (preparedExtras.length > 0) {
+      const { error: insertExtrasErr } = await supabaseAdmin.from("booking_extras").insert(
+        preparedExtras.map((extra) => ({
+          booking_id: bookingId,
+          ...extra,
+        })),
+      );
+      if (insertExtrasErr) {
+        throw new HttpError(500, "Failed to save booking extras");
+      }
     }
 
     // 8. Initialize Safepay Payment Session (Tracker + TBT)

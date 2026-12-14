@@ -43,12 +43,15 @@ type CheckoutStatus = "idle" | "launching" | "awaiting-payment" | "cancelled" | 
  */
 export function SafepayCheckoutButton({
   slotId,
+  holdLogId = null,
+  extras = [],
   holdExpired = false,
   amount,
 }: {
   slotId: string | null
+  holdLogId?: string | null
+  extras?: Array<{ extra_id: string; quantity: number }>
   holdExpired?: boolean
-  /** Optional display price while the server recomputes it on checkout. */
   amount?: number | null
 }) {
   const router = useRouter()
@@ -57,12 +60,22 @@ export function SafepayCheckoutButton({
   const [message, setMessage] = useState<string | null>(null)
 
   async function startCheckout() {
-    // Double-click guard: a second click while launching is ignored.
-    if (status === "launching" || status === "awaiting-payment" || !slotId || holdExpired) return
+    if (
+      status === "launching" ||
+      status === "awaiting-payment" ||
+      (!slotId && !holdLogId) ||
+      holdExpired
+    ) {
+      return
+    }
     setStatus("launching")
     setMessage(null)
     try {
-      const pending: PendingBooking = await createPendingBooking(slotId)
+      const pending: PendingBooking = await createPendingBooking({
+        slotId: slotId ?? undefined,
+        holdLogId: holdLogId ?? undefined,
+        extras: extras.length > 0 ? extras : undefined,
+      })
 
       if (!pending.tracker || !pending.tbt) {
         setStatus("error")
