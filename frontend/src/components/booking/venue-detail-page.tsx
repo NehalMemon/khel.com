@@ -5,46 +5,59 @@ import { useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  AlertTriangle,
   ArrowLeft,
+  ArrowRight,
+  Boxes,
   CalendarDays,
   Check,
   Clock3,
-  CornerDownRight,
   Layers,
   LockKeyhole,
   MapPin,
+  Minus,
+  PackagePlus,
+  Plus,
+  Sparkles,
   Star,
   Users,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
 import { Notice } from "@/components/app/notice"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { FreemiumLimitSheet } from "@/components/booking/freemium-limit-sheet"
 import { HoldCountdown } from "@/components/booking/hold-countdown"
 import { SafepayCheckoutButton } from "@/components/booking/safepay-checkout-button"
 import { useAuth } from "@/components/auth/auth-provider"
-import { useBookingSelection } from "@/components/booking/booking-selection-provider"
-import { useAvailableTimeChips, useHoldSlotMutation, useVenue } from "@/hooks/use-customer-data"
-import { isSupabaseConfigured } from "@/lib/supabase-browser"
-import type { HoldSlotResult, Json, ResourceRow } from "@/lib/database.types"
-import type { PublicSlotRow } from "@/lib/queries/customer"
 import {
-  cn,
+  useHoldResourceTimeMutation,
+  usePublicVenueExtras,
+  useVenue,
+} from "@/hooks/use-customer-data"
+import { isSupabaseConfigured } from "@/lib/supabase-browser"
+import { WEEKDAYS, type ResourceRow, type WeeklyOperatingHours } from "@/lib/database.types"
+import type { PublicVenueExtra } from "@/lib/queries/customer"
+import {
   FREEMIUM_LIMIT_REACHED,
   formatCurrency,
   formatDate,
   formatTime,
   getDateInputValue,
   isPendingPhone,
-  readVenueImages,
+  isSlotInFuture,
 } from "@/lib/utils"
 
 const DEFAULT_ADVANCE_DAYS = 14
-
-const weekdayFormatter = new Intl.DateTimeFormat("en-PK", { weekday: "short" })
-const dayFormatter = new Intl.DateTimeFormat("en-PK", { day: "numeric", month: "short" })
+const HOLD_DURATION_MINUTES = 10
 
 function shiftDate(value: string, days: number): string {
   const parsed = new Date(`${value}T00:00:00`)
@@ -52,416 +65,247 @@ function shiftDate(value: string, days: number): string {
   return getDateInputValue(parsed)
 }
 
-function dateParts(value: string): { weekday: string; day: string } {
-  const parsed = new Date(`${value}T12:00:00`)
-  return { weekday: weekdayFormatter.format(parsed), day: dayFormatter.format(parsed) }
-}
-
 function getAmenities(amenities: unknown): string[] {
   if (!amenities || typeof amenities !== "object" || Array.isArray(amenities)) return []
   return Object.entries(amenities as Record<string, unknown>)
-    .filter(([key, value]) => key !== "images" && (value === true || value === "true" || value === 1))
+    .filter(([, value]) => value === true || value === "true" || value === 1)
     .map(([key]) => key.replaceAll("_", " "))
 }
 
-function readCapacity(metadata: Json): number | null {
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null
-  const cap = (metadata as Record<string, Json | undefined>).capacity
-  return typeof cap === "number" && Number.isFinite(cap) && cap > 0 ? cap : null
-}
-
-function addOneHour(time: string): string {
-  if (time.length !== 5) return time
-  const [h, m] = time.split(":").map(Number)
-  return `${String((h + 1) % 24).padStart(2, "0")}:${String(m).padStart(2, "0")}`
-}
-
-function slotHours(slot: PublicSlotRow): number {
-  const [sh, sm] = (slot.start_time ?? "").split(":").map(Number)
-  const [eh, em] = (slot.end_time ?? "").split(":").map(Number)
-  const diff = eh * 60 + (em || 0) - (sh * 60 + (sm || 0))
-  return diff > 0 ? diff / 60 : 1
-}
-
-type ChipChoice = {
-  category: string
-  slot: PublicSlotRow
-  resource: ResourceRow
-  parentResource: ResourceRow | null
-  freeCount: number
-  totalCount: number
-}
-
-type CategoryGroup = {
-  category: string
-  resources: ResourceRow[]
-  lowestRate: number | null
-}
-
-/**
- * A slot is only "available" when every unit in the category is free. Fewer free
- * units than units means some are held or already booked, which the picker shows
- * as a limited (amber) state instead of pretending the time is wide open.
- */
-type SlotTone = "available" | "limited" | "booked"
-
-function slotTone(chip: ChipChoice): SlotTone {
-  if (chip.freeCount <= 0) return "booked"
-  if (chip.freeCount < chip.totalCount) return "limited"
-  return "available"
-}
-
-const toneClasses: Record<SlotTone, string> = {
-  available:
-    "border-slot-available-line bg-slot-available-soft text-foreground hover:border-slot-available hover:bg-slot-available/15",
-  limited:
-    "border-slot-held-line bg-slot-held-soft text-foreground hover:border-slot-held hover:bg-slot-held/15",
-  booked: "cursor-not-allowed border-border bg-slot-booked-soft text-slot-booked",
-}
-
-function ResourceTree({
-  roots,
-  childrenByParent,
-  allResourcesById,
-}: {
-  roots: ResourceRow[]
-  childrenByParent: Map<string, ResourceRow[]>
-  allResourcesById: Map<string, ResourceRow>
-}) {
-  return (
-    <div className="rounded-lg border border-border bg-surface-0/70 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-          Resource hierarchy
-        </p>
-        <p className="text-[10px] tabular-nums text-muted-foreground">
-          {roots.length} parent {roots.length === 1 ? "unit" : "units"} · auto-assigned on hold
-        </p>
-      </div>
-
-      <ul className="mt-2.5 grid gap-2">
-        {roots.map((root) => {
-          const nested = childrenByParent.get(root.id) ?? []
-          const externalParent = root.parent_id ? allResourcesById.get(root.parent_id) : undefined
-          const cap = readCapacity(root.metadata)
-
-          return (
-            <li key={root.id} className="grid gap-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <div className="flex min-w-0 items-center gap-1.5 text-xs">
-                  <span className="size-1.5 shrink-0 rounded-full bg-primary/70" aria-hidden />
-                  {externalParent ? (
-                    <>
-                      <span className="truncate text-muted-foreground">{externalParent.name}</span>
-                      <CornerDownRight className="size-3 shrink-0 text-muted-foreground/60" />
-                    </>
-                  ) : null}
-                  <span className="truncate font-medium text-foreground">{root.name}</span>
-                  {cap ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] tabular-nums text-muted-foreground">
-                      <Users className="size-2.5" />
-                      {cap}
-                    </span>
-                  ) : null}
-                </div>
-                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                  {formatCurrency(root.hourly_rate)}/hr
-                </span>
-              </div>
-
-              {nested.length > 0 ? (
-                <ul className="ml-1 grid gap-1 border-l border-border pl-3">
-                  {nested.map((child) => {
-                    const childCap = readCapacity(child.metadata)
-                    return (
-                      <li
-                        key={child.id}
-                        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
-                      >
-                        <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <CornerDownRight className="size-3 shrink-0 text-muted-foreground/60" />
-                          <span className="truncate">{child.name}</span>
-                          {childCap ? (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] tabular-nums">
-                              <Users className="size-2.5" />
-                              {childCap}
-                            </span>
-                          ) : null}
-                        </div>
-                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/80">
-                          {formatCurrency(child.hourly_rate)}/hr
-                        </span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              ) : null}
-            </li>
-          )
-        })}
-      </ul>
-    </div>
+function computeZoneBundleRate(
+  zone: ResourceRow,
+  children: ResourceRow[],
+): { baseSum: number; finalRate: number; operationalCount: number; valid: boolean } {
+  const operationalChildren = children.filter(
+    (c) => c.is_active !== false && c.operational_status !== "maintenance",
   )
+  const baseSum = operationalChildren.reduce((sum, c) => sum + Number(c.hourly_rate || 0), 0)
+  if (operationalChildren.length === 0) {
+    return { baseSum: 0, finalRate: 0, operationalCount: 0, valid: false }
+  }
+  const discountVal = Number(zone.bundle_discount_value || 0)
+  let finalRate = baseSum
+  if (zone.bundle_discount_type === "percentage") {
+    finalRate = Math.round(baseSum * (1 - discountVal / 100) * 100) / 100
+  } else if (zone.bundle_discount_type === "fixed") {
+    finalRate = Math.round((baseSum - discountVal) * 100) / 100
+  }
+  return {
+    baseSum,
+    finalRate: Math.max(0, finalRate),
+    operationalCount: operationalChildren.length,
+    valid: finalRate > 0,
+  }
 }
 
-function CategorySlotGroup({
-  venueId,
-  group,
-  allResourcesById,
-  date,
-  selectedSlotId,
-  onSelectChip,
-}: {
-  venueId: string
-  group: CategoryGroup
-  allResourcesById: Map<string, ResourceRow>
-  date: string
-  selectedSlotId: string | null
-  onSelectChip: (chip: ChipChoice) => void
-}) {
-  const chipsQuery = useAvailableTimeChips(venueId, group.category, date)
+function getTimeWindowsForDate(
+  operatingHours: unknown,
+  dateStr: string,
+): Array<{ startTime: string; endTime: string }> {
+  const parsed = new Date(`${dateStr}T00:00:00`)
+  const jsDay = parsed.getDay()
+  const weekday = WEEKDAYS[(jsDay + 6) % 7]
 
-  const { roots, childrenByParent } = useMemo(() => {
-    const childrenMap = new Map<string, ResourceRow[]>()
-    const rootList: ResourceRow[] = []
-    const groupIds = new Set(group.resources.map((r) => r.id))
+  let openHour = 9
+  let closeHour = 23
 
-    for (const resource of group.resources) {
-      if (resource.parent_id && groupIds.has(resource.parent_id)) {
-        const list = childrenMap.get(resource.parent_id) ?? []
-        list.push(resource)
-        childrenMap.set(resource.parent_id, list)
-      } else {
-        rootList.push(resource)
-      }
+  if (operatingHours && typeof operatingHours === "object" && !Array.isArray(operatingHours)) {
+    const schedule = (operatingHours as WeeklyOperatingHours)[weekday]
+    if (!schedule) return []
+    const [oh] = (schedule.open ?? "09:00").split(":").map(Number)
+    const [ch] = (schedule.close ?? "23:00").split(":").map(Number)
+    if (Number.isFinite(oh)) openHour = oh
+    if (Number.isFinite(ch) && ch > openHour) closeHour = ch
+  }
+
+  const windows: Array<{ startTime: string; endTime: string }> = []
+  for (let h = openHour; h < closeHour; h++) {
+    const startTime = `${String(h).padStart(2, "0")}:00`
+    const endTime = `${String(h + 1).padStart(2, "0")}:00`
+    if (isSlotInFuture(dateStr, startTime)) {
+      windows.push({ startTime, endTime })
     }
-    return { roots: rootList, childrenByParent: childrenMap }
-  }, [group.resources])
+  }
+  return windows
+}
 
-  const chips = useMemo(() => {
-    const assigned = group.resources[0]
-    if (!assigned) return []
-    const parentResource = assigned.parent_id
-      ? (allResourcesById.get(assigned.parent_id) ?? null)
-      : null
-
-    return (chipsQuery.data ?? [])
-      .map((chip) => {
-        const slot: PublicSlotRow = {
-          id: `${assigned.id}-${chip.time}`,
-          court_id: assigned.id,
-          date,
-          start_time: chip.time,
-          end_time: addOneHour(chip.time),
-          status: chip.available_inventory > 0 ? "available" : "booked",
-        }
-        return {
-          category: group.category,
-          slot,
-          resource: assigned,
-          parentResource,
-          freeCount: chip.available_inventory,
-          totalCount: group.resources.length,
-        } satisfies ChipChoice
-      })
-      .sort((a, b) => a.slot.start_time.localeCompare(b.slot.start_time))
-  }, [allResourcesById, chipsQuery.data, date, group.category, group.resources])
-
-  return (
-    <Card>
-      <CardHeader className="border-b border-border">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <CardTitle className="flex items-center gap-2 text-base font-semibold">
-              <Layers className="size-4 shrink-0 text-primary" />
-              {group.category}
-            </CardTitle>
-            <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-              {group.resources.length} {group.resources.length === 1 ? "unit" : "units"}
-              {group.lowestRate !== null ? (
-                <> · from {formatCurrency(group.lowestRate)}/hr</>
-              ) : null}
-            </p>
-          </div>
-          {chips.length > 0 ? (
-            <Badge variant="outline" className="border-border bg-surface-2/60 tabular-nums">
-              {chips.filter((chip) => chip.freeCount > 0).length} open
-            </Badge>
-          ) : null}
-        </div>
-      </CardHeader>
-
-      <CardContent className="grid gap-4 pt-4">
-        <ResourceTree
-          roots={roots}
-          childrenByParent={childrenByParent}
-          allResourcesById={allResourcesById}
-        />
-
-        {chipsQuery.isPending ? <LoadingState label="Loading time slots" /> : null}
-        {chipsQuery.isError ? (
-          <Notice tone="error" title="Could not load times">
-            {chipsQuery.error.message}
-          </Notice>
-        ) : null}
-
-        {!chipsQuery.isPending && !chipsQuery.isError && chips.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-            Closed or no bookable windows on {formatDate(date)}.
-          </p>
-        ) : null}
-
-        {chips.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-            {chips.map((chip) => {
-              const tone = slotTone(chip)
-              const active = selectedSlotId === chip.slot.id
-              return (
-                <button
-                  key={chip.slot.id}
-                  type="button"
-                  disabled={tone === "booked"}
-                  aria-pressed={active}
-                  aria-label={`${formatTime(chip.slot.start_time)} to ${formatTime(
-                    chip.slot.end_time,
-                  )}, ${
-                    tone === "booked"
-                      ? "booked"
-                      : `${chip.freeCount} of ${chip.totalCount} units free`
-                  }`}
-                  onClick={() => onSelectChip(chip)}
-                  className={cn(
-                    "flex h-16 flex-col items-start justify-center gap-0.5 rounded-lg border px-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none",
-                    active
-                      ? "border-primary bg-primary text-primary-foreground ring-2 ring-primary/25"
-                      : toneClasses[tone],
-                  )}
-                >
-                  <span className="text-sm font-semibold tabular-nums">
-                    {formatTime(chip.slot.start_time)}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-[11px] tabular-nums",
-                      active
-                        ? "text-primary-foreground/75"
-                        : tone === "booked"
-                          ? "text-slot-booked"
-                          : tone === "limited"
-                            ? "text-warning"
-                            : "text-success",
-                    )}
-                  >
-                    {tone === "booked"
-                      ? "Booked"
-                      : tone === "limited"
-                        ? `${chip.freeCount}/${chip.totalCount} left`
-                        : `${chip.freeCount} free`}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        ) : null}
-      </CardContent>
-    </Card>
-  )
+type BookingSelectionState = {
+  resource: ResourceRow
+  label: string
+  hourlyRate: number
+  startTime: string
+  endTime: string
+  isBundle: boolean
 }
 
 export function VenueDetailPage({ slug }: { slug: string }) {
   const venueQuery = useVenue(slug)
   const { profile, isAuthenticated, isLoading: authLoading } = useAuth()
-  const { setSelection } = useBookingSelection()
   const router = useRouter()
   const queryClient = useQueryClient()
 
   const today = useMemo(() => getDateInputValue(), [])
   const [date, setDate] = useState(today)
-  const [choice, setChoice] = useState<ChipChoice | null>(null)
-  const [hold, setHold] = useState<HoldSlotResult | null>(null)
+  const [selectedCategory, setSelectedCategory] = useState<string>("all")
+  const [selection, setSelection] = useState<BookingSelectionState | null>(null)
+  const [extraQuantities, setExtraQuantities] = useState<Record<string, number>>({})
+  const [holdLogId, setHoldLogId] = useState<string | null>(null)
+  const [heldUntil, setHeldUntil] = useState<string | null>(null)
   const [holdExpired, setHoldExpired] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [paywallOpen, setPaywallOpen] = useState(false)
 
   const venue = venueQuery.data ?? null
-  const resources = useMemo(() => venue?.resources ?? [], [venue])
-  const maxAdvanceDays = venue?.max_advance_booking_days ?? DEFAULT_ADVANCE_DAYS
-  const holdMutation = useHoldSlotMutation()
+  const extrasQuery = usePublicVenueExtras(venue?.id ?? null)
+  const holdMutation = useHoldResourceTimeMutation()
 
-  const allResourcesById = useMemo(
-    () => new Map(resources.map((resource) => [resource.id, resource])),
-    [resources],
+  const resources = useMemo(
+    () => (venue?.resources ?? []).filter((r) => r.is_active !== false),
+    [venue],
   )
 
-  const groups = useMemo<CategoryGroup[]>(() => {
-    const map = new Map<string, ResourceRow[]>()
-    for (const resource of resources) {
-      if (resource.is_active === false) continue
-      const key = resource.category?.trim() || "Other"
-      const bucket = map.get(key)
-      if (bucket) bucket.push(resource)
-      else map.set(key, [resource])
-    }
-    return [...map.entries()]
-      .map(([category, members]) => {
-        const rates = members
-          .map((member) => Number(member.hourly_rate))
-          .filter((rate) => Number.isFinite(rate) && rate > 0)
-        return {
-          category,
-          resources: members,
-          lowestRate: rates.length ? Math.min(...rates) : null,
+  const { zones, standaloneUnits, childrenByZone, categories } = useMemo(() => {
+    const z: ResourceRow[] = []
+    const standalone: ResourceRow[] = []
+    const byZone = new Map<string, ResourceRow[]>()
+    const cats = new Set<string>()
+
+    for (const r of resources) {
+      if (r.is_zone) {
+        z.push(r)
+      } else {
+        if (r.category?.trim()) cats.add(r.category.trim())
+        if (r.parent_id) {
+          const list = byZone.get(r.parent_id) ?? []
+          list.push(r)
+          byZone.set(r.parent_id, list)
+        } else {
+          standalone.push(r)
         }
-      })
-      .sort((a, b) => a.category.localeCompare(b.category))
+      }
+    }
+
+    const byOrder = (a: ResourceRow, b: ResourceRow) =>
+      a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.name.localeCompare(b.name)
+    z.sort(byOrder)
+    standalone.sort(byOrder)
+    for (const list of byZone.values()) list.sort(byOrder)
+
+    return {
+      zones: z,
+      standaloneUnits: standalone,
+      childrenByZone: byZone,
+      categories: Array.from(cats).sort((a, b) => a.localeCompare(b)),
+    }
   }, [resources])
 
+  const filteredZones = useMemo(() => {
+    if (selectedCategory === "all") return zones
+    return zones.filter((zone) => {
+      const children = childrenByZone.get(zone.id) ?? []
+      return children.some((c) => c.category?.trim() === selectedCategory)
+    })
+  }, [zones, childrenByZone, selectedCategory])
+
+  const filteredStandaloneUnits = useMemo(() => {
+    if (selectedCategory === "all") return standaloneUnits
+    return standaloneUnits.filter((u) => u.category?.trim() === selectedCategory)
+  }, [standaloneUnits, selectedCategory])
+
+  const timeWindows = useMemo(
+    () => getTimeWindowsForDate(venue?.operating_hours, date),
+    [venue?.operating_hours, date],
+  )
+
+  const applicableExtras = useMemo<PublicVenueExtra[]>(() => {
+    if (!selection) return []
+    const allExtras = extrasQuery.data ?? []
+    const selectedId = selection.resource.id
+    const parentId = selection.resource.parent_id
+    return allExtras.filter((extra) => {
+      if (!extra.is_active) return false
+      if (extra.scope === "venue_wide") return true
+      if (extra.resource_ids.includes(selectedId)) return true
+      if (parentId && extra.resource_ids.includes(parentId)) return true
+      return false
+    })
+  }, [extrasQuery.data, selection])
+
+  const durationHours = useMemo(() => {
+    if (!selection) return 1
+    const [sh, sm] = selection.startTime.split(":").map(Number)
+    const [eh, em] = selection.endTime.split(":").map(Number)
+    const diff = eh * 60 + (em || 0) - (sh * 60 + (sm || 0))
+    return diff > 0 ? diff / 60 : 1
+  }, [selection])
+
+  const basePrice = selection ? Math.round(selection.hourlyRate * durationHours * 100) / 100 : 0
+  const extrasSubtotal = useMemo(() => {
+    return applicableExtras.reduce((sum, extra) => {
+      const qty = extraQuantities[extra.id] ?? 0
+      if (qty <= 0) return sum
+      const multiplier = extra.billing_type === "per_hour" ? durationHours : 1
+      return sum + Math.round(Number(extra.price) * qty * multiplier * 100) / 100
+    }, 0)
+  }, [applicableExtras, extraQuantities, durationHours])
+
+  const totalAmount = basePrice + extrasSubtotal
+  const selectedExtrasPayload = useMemo(
+    () =>
+      applicableExtras
+        .map((extra) => ({
+          extra_id: extra.id,
+          quantity: extraQuantities[extra.id] ?? 0,
+        }))
+        .filter((item) => item.quantity > 0),
+    [applicableExtras, extraQuantities],
+  )
+
   function resetHold() {
-    setHold(null)
+    setHoldLogId(null)
+    setHeldUntil(null)
     setHoldExpired(false)
     setError(null)
   }
 
-  function pickChip(next: ChipChoice) {
+  function openBookingDrawer(next: BookingSelectionState) {
     resetHold()
-    setChoice(next)
+    setExtraQuantities({})
+    setSelection(next)
   }
 
-  function pickDate(nextDate: string) {
-    resetHold()
-    setChoice(null)
-    setDate(nextDate)
-  }
-
-  function expireHold() {
-    setHoldExpired(true)
-    void queryClient.invalidateQueries({ queryKey: ["slots"] })
+  function updateExtraQty(extraId: string, delta: number) {
+    setExtraQuantities((prev) => {
+      const current = prev[extraId] ?? 0
+      const next = Math.max(0, Math.min(20, current + delta))
+      return { ...prev, [extraId]: next }
+    })
   }
 
   async function handleHold() {
     setError(null)
-    if (!choice) return
+    if (!selection) return
     if (!isAuthenticated || !profile) {
-      setSelection({
-        slug,
-        courtId: choice.resource.id,
-        date,
-        slotId: choice.slot.id,
-      })
-      router.push(`/auth/sign-in?next=${encodeURIComponent(`/venues/${slug}/book`)}`)
+      router.push(`/auth/sign-in?next=${encodeURIComponent(`/venues/${slug}`)}`)
       return
     }
     if (isPendingPhone(profile.phone)) {
       setError("Add a real mobile number to your profile before booking.")
       return
     }
+
+    const startIso = new Date(`${date}T${selection.startTime}:00`).toISOString()
+    const endIso = new Date(`${date}T${selection.endTime}:00`).toISOString()
+
     try {
-      const result = await holdMutation.mutateAsync({
-        courtId: choice.resource.id,
-        date,
-        startTime: choice.slot.start_time,
+      const newHoldId = await holdMutation.mutateAsync({
+        resourceId: selection.resource.id,
+        startTime: startIso,
+        endTime: endIso,
+        userId: profile.id,
       })
-      setHold(result)
+      setHoldLogId(newHoldId)
+      setHeldUntil(new Date(Date.now() + HOLD_DURATION_MINUTES * 60 * 1000).toISOString())
       setHoldExpired(false)
     } catch (caught) {
       const message =
@@ -499,348 +343,581 @@ export function VenueDetailPage({ slug }: { slug: string }) {
     )
   }
 
+  const maxAdvanceDays = venue.max_advance_booking_days ?? DEFAULT_ADVANCE_DAYS
   const amenities = getAmenities(venue.amenities)
-  const cover = readVenueImages(venue.amenities)[0]
   const dateOptions = Array.from({ length: Math.max(0, maxAdvanceDays) + 1 }, (_, index) =>
     shiftDate(today, index),
   )
-  const price = choice ? Number(choice.resource.hourly_rate) * slotHours(choice.slot) : 0
-  const holdLive = Boolean(hold && !holdExpired)
-  const holdButton = (
-    <Button
-      size="lg"
-      className="w-full"
-      onClick={() => void handleHold()}
-      disabled={
-        holdMutation.isPending || authLoading || (isAuthenticated && !profile) || holdExpired
-      }
-    >
-      {holdMutation.isPending ? (
-        <>
-          <LockKeyhole className="animate-pulse" />
-          Holding slot…
-        </>
-      ) : holdExpired ? (
-        "Hold expired — pick again"
-      ) : isAuthenticated ? (
-        <>
-          <LockKeyhole />
-          Hold &amp; continue
-        </>
-      ) : (
-        <>
-          <LockKeyhole />
-          Sign in to book
-        </>
-      )}
-    </Button>
-  )
 
   return (
-    <main className="mx-auto max-w-7xl px-4 pb-32 pt-5 sm:px-6 lg:px-8 lg:pb-16">
+    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
       <FreemiumLimitSheet open={paywallOpen} onOpenChange={setPaywallOpen} />
-
       <Link
         href="/"
-        className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground"
       >
-        <ArrowLeft className="size-3.5" /> Back to discover
+        <ArrowLeft className="size-4" /> Back to discover
       </Link>
 
-      {isAuthenticated && (!profile?.phone || isPendingPhone(profile.phone)) ? (
-        <Notice tone="warning" title="Add your mobile number" className="mt-3">
+      {!profile?.phone || isPendingPhone(profile.phone) ? (
+        <Notice tone="warning" title="Add your mobile number" className="mt-6">
           Update your profile with a real number before booking or listing a venue.
         </Notice>
       ) : null}
 
-      {cover ? (
-        <div className="relative mt-4 overflow-hidden rounded-xl border border-border bg-surface-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={cover}
-            alt={venue.name}
-            className="aspect-[16/10] w-full object-cover sm:aspect-[21/9]"
-          />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-        </div>
-      ) : null}
-
-      <section className="mt-5 flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="border-primary/30 bg-primary/10 text-primary">
-              Published venue
-            </Badge>
-            <span className="inline-flex items-center gap-1 text-[13px] font-semibold tabular-nums">
-              <Star className="size-3.5 fill-warning text-warning" />
-              {Number(venue.avg_rating).toFixed(1)}
-            </span>
-          </div>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-4xl">{venue.name}</h1>
-          {venue.description ? (
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-              {venue.description}
-            </p>
-          ) : null}
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-muted-foreground">
+      <section className="mt-7 grid gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:items-end">
+        <div>
+          <Badge variant="secondary">Published venue</Badge>
+          <h1 className="mt-4 max-w-3xl text-4xl font-black tracking-[-0.05em] sm:text-5xl">
+            {venue.name}
+          </h1>
+          <p className="mt-4 max-w-2xl text-base leading-7 text-muted-foreground">
+            {venue.description ?? "A welcoming indoor space for your next game."}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <MapPin className="size-3.5 text-muted-foreground" />
+              <MapPin className="size-4 text-primary" />
               {venue.address}
             </span>
             <span className="inline-flex items-center gap-1.5 tabular-nums">
-              <CalendarDays className="size-3.5 text-muted-foreground" />
-              Up to {maxAdvanceDays} days ahead
+              <Star className="size-4 fill-amber-400 text-amber-400" />
+              {Number(venue.avg_rating).toFixed(1)} rating
             </span>
             <span className="inline-flex items-center gap-1.5 tabular-nums">
-              <Layers className="size-3.5 text-muted-foreground" />
-              {groups.length} {groups.length === 1 ? "category" : "categories"}
+              <CalendarDays className="size-4 text-primary" />
+              Book up to {maxAdvanceDays} days ahead
             </span>
           </div>
         </div>
+
+        <div className="rounded-2xl border border-white/10 bg-[#18181B] p-6">
+          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+            Instant Booking
+          </p>
+          <p className="mt-2 text-2xl font-bold tracking-tight">
+            Pick a Zone or Unit.
+            <br />
+            Add gear at checkout.
+          </p>
+          <Button asChild className="mt-5 w-full">
+            <a href="#times">
+              Browse Spaces & Times <ArrowRight className="size-4" />
+            </a>
+          </Button>
+        </div>
       </section>
 
-      <section className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_23rem]">
-        {/* `min-w-0` keeps the scrollable date strip from stretching the grid track. */}
-        <div className="grid min-w-0 gap-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold tracking-tight">Pick a date and time</h2>
-              <p className="text-xs text-muted-foreground">Times are Pakistan Standard Time.</p>
+      <section id="times" className="mt-12 grid gap-8 lg:grid-cols-[1fr_0.42fr]">
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#18181B] p-3">
+            <div className="flex items-center gap-2 px-1 pb-2">
+              <CalendarDays className="size-4 text-primary" />
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">
+                Select a date
+              </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-slot-available" /> Available
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-slot-held" /> Limited
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-slot-booked" /> Booked
-              </span>
-            </div>
-          </div>
-
-          <div className="min-w-0 rounded-xl border border-border bg-card p-2">
-            <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
+            <div className="flex gap-2 overflow-x-auto pb-1">
               {dateOptions.map((option) => {
                 const active = option === date
-                const parts = dateParts(option)
                 return (
                   <button
                     key={option}
                     type="button"
-                    onClick={() => pickDate(option)}
-                    aria-pressed={active}
-                    aria-label={option === today ? `Today, ${formatDate(option)}` : formatDate(option)}
-                    className={cn(
-                      "flex w-[4.25rem] shrink-0 flex-col items-center justify-center rounded-lg border px-2 py-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none",
+                    onClick={() => {
+                      resetHold()
+                      setSelection(null)
+                      setDate(option)
+                    }}
+                    className={`min-w-20 shrink-0 rounded-xl border px-3 py-2 text-center transition-all ${
                       active
                         ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-surface-2/60 text-foreground hover:border-white/20",
-                    )}
+                        : "border-white/[0.08] bg-[#121212] hover:border-primary/40"
+                    }`}
                   >
-                    <span
-                      className={cn(
-                        "text-[10px] font-semibold uppercase tracking-wider",
-                        active ? "text-primary-foreground/75" : "text-muted-foreground",
-                      )}
-                    >
-                      {option === today ? "Today" : parts.weekday}
+                    <span className="block text-[11px] font-semibold uppercase opacity-70">
+                      {option === today ? "Today" : formatDate(option).split(" ")[0]}
                     </span>
-                    <span className="text-[13px] font-semibold tabular-nums">{parts.day}</span>
+                    <span className="block text-sm font-bold tabular-nums">
+                      {formatDate(option).split(" ").slice(1).join(" ")}
+                    </span>
                   </button>
                 )
               })}
             </div>
           </div>
 
-          {groups.length === 0 ? (
-            <EmptyState
-              title="Nothing published yet"
-              description="This venue has not added its bookable resources yet."
-            />
-          ) : (
-            <div className="grid gap-4">
-              {groups.map((group) => (
-                <CategorySlotGroup
-                  key={group.category}
-                  venueId={venue.id}
-                  group={group}
-                  allResourcesById={allResourcesById}
-                  date={date}
-                  selectedSlotId={choice?.slot.id ?? null}
-                  onSelectChip={pickChip}
-                />
+          {categories.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={selectedCategory === "all" ? "default" : "outline"}
+                onClick={() => setSelectedCategory("all")}
+              >
+                All Spaces
+              </Button>
+              {categories.map((cat) => (
+                <Button
+                  key={cat}
+                  type="button"
+                  size="sm"
+                  variant={selectedCategory === cat ? "default" : "outline"}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat}
+                </Button>
               ))}
             </div>
-          )}
+          ) : null}
+
+          {filteredZones.length === 0 && filteredStandaloneUnits.length === 0 ? (
+            <EmptyState
+              title="No bookable spaces found"
+              description="Try switching categories or checking another date."
+            />
+          ) : null}
+
+          {filteredZones.length > 0 ? (
+            <div className="space-y-4">
+              <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+                <Layers className="size-4" />
+                Zones & Rooms
+              </h2>
+
+              {filteredZones.map((zone) => {
+                const children = childrenByZone.get(zone.id) ?? []
+                const visibleChildren =
+                  selectedCategory === "all"
+                    ? children
+                    : children.filter((c) => c.category?.trim() === selectedCategory)
+                const rateInfo = computeZoneBundleRate(zone, children)
+                const hasMaintenanceChild = children.some(
+                  (c) => c.operational_status === "maintenance",
+                )
+                const bundleBlocked =
+                  (zone.container_booking_mode === "bundle_only" &&
+                    !zone.auto_fallback_on_maintenance &&
+                    hasMaintenanceChild) ||
+                  !rateInfo.valid
+
+                return (
+                  <Card key={zone.id} className="border-white/10 bg-[#18181B]">
+                    <CardHeader className="border-b border-white/[0.08] pb-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <CardTitle className="text-lg">{zone.name}</CardTitle>
+                            <Badge variant="secondary" className="text-[11px]">
+                              {zone.container_booking_mode === "bundle_only"
+                                ? "Full Zone Bundle"
+                                : "Hybrid Zone"}
+                            </Badge>
+                            {zone.bundle_discount_type !== "none" &&
+                            Number(zone.bundle_discount_value) > 0 ? (
+                              <Badge
+                                variant="outline"
+                                className="border-emerald-500/40 text-[11px] tabular-nums text-emerald-400"
+                              >
+                                Save{" "}
+                                {zone.bundle_discount_type === "percentage"
+                                  ? `${zone.bundle_discount_value}%`
+                                  : formatCurrency(zone.bundle_discount_value)}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Includes {rateInfo.operationalCount} operational unit
+                            {rateInfo.operationalCount === 1 ? "" : "s"}
+                          </p>
+                        </div>
+
+                        {rateInfo.valid ? (
+                          <div className="text-left sm:text-right">
+                            <p className="text-base font-bold tabular-nums text-primary">
+                              {formatCurrency(rateInfo.finalRate)}/hr
+                            </p>
+                            {rateInfo.baseSum > rateInfo.finalRate ? (
+                              <p className="text-xs line-through tabular-nums text-muted-foreground">
+                                {formatCurrency(rateInfo.baseSum)}/hr
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    </CardHeader>
+
+                    <CardContent className="space-y-4 pt-4">
+                      {bundleBlocked ? (
+                        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+                          <AlertTriangle className="size-4 shrink-0 text-red-400" />
+                          <span>
+                            Full-Zone bundle is temporarily unavailable due to unit maintenance.
+                          </span>
+                        </div>
+                      ) : timeWindows.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                          Closed or no remaining hours on {formatDate(date)}.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+                            Book Full Zone
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {timeWindows.map((win) => (
+                              <Button
+                                key={`${zone.id}-${win.startTime}`}
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="border-white/10 bg-[#121212] tabular-nums hover:border-primary"
+                                onClick={() =>
+                                  openBookingDrawer({
+                                    resource: zone,
+                                    label: `${zone.name} (Full Zone)`,
+                                    hourlyRate: rateInfo.finalRate,
+                                    startTime: win.startTime,
+                                    endTime: win.endTime,
+                                    isBundle: true,
+                                  })
+                                }
+                              >
+                                {formatTime(win.startTime)}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {zone.container_booking_mode === "hybrid" && visibleChildren.length > 0 ? (
+                        <div className="space-y-3 border-t border-white/[0.08] pt-4">
+                          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                            Or book an individual unit inside {zone.name}
+                          </p>
+                          <div className="grid gap-3">
+                            {visibleChildren.map((unit) => (
+                              <UnitBookingCard
+                                key={unit.id}
+                                unit={unit}
+                                timeWindows={timeWindows}
+                                date={date}
+                                onPick={(win) =>
+                                  openBookingDrawer({
+                                    resource: unit,
+                                    label: `${unit.name} (${zone.name})`,
+                                    hourlyRate: Number(unit.hourly_rate),
+                                    startTime: win.startTime,
+                                    endTime: win.endTime,
+                                    isBundle: false,
+                                  })
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                    </CardContent>
+                  </Card>
+                )
+              })}
+            </div>
+          ) : null}
+
+          {filteredStandaloneUnits.length > 0 ? (
+            <div className="space-y-4">
+              <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+                <Boxes className="size-4" />
+                Standalone Units
+              </h2>
+              <div className="grid gap-3">
+                {filteredStandaloneUnits.map((unit) => (
+                  <UnitBookingCard
+                    key={unit.id}
+                    unit={unit}
+                    timeWindows={timeWindows}
+                    date={date}
+                    onPick={(win) =>
+                      openBookingDrawer({
+                        resource: unit,
+                        label: unit.name,
+                        hourlyRate: Number(unit.hourly_rate),
+                        startTime: win.startTime,
+                        endTime: win.endTime,
+                        isBundle: false,
+                      })
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
 
-        <aside className="grid min-w-0 gap-4 lg:sticky lg:top-24">
-          <Card>
-            <CardHeader className="border-b border-border">
-              <CardTitle className="flex items-center justify-between gap-2 text-sm font-semibold">
-                Booking summary
-                {choice ? (
-                  <Badge variant="outline" className="border-border bg-surface-2/60">
-                    {choice.category}
-                  </Badge>
-                ) : null}
-              </CardTitle>
+        <aside className="space-y-5">
+          <Card className="border-white/10 bg-[#18181B]">
+            <CardHeader>
+              <CardTitle>Amenities</CardTitle>
             </CardHeader>
-            <CardContent className="grid gap-4 pt-4">
-              {error ? (
-                <Notice tone="error" title="Could not hold this time">
-                  {error}
-                </Notice>
-              ) : null}
-
-              {choice ? (
-                <>
-                  <dl className="grid gap-2.5 text-[13px]">
-                    <div className="flex items-start justify-between gap-3">
-                      <dt className="text-muted-foreground">Unit</dt>
-                      <dd className="text-right font-medium">
-                        {choice.parentResource
-                          ? `${choice.parentResource.name} → ${choice.resource.name}`
-                          : choice.resource.name}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <dt className="inline-flex items-center gap-1.5 text-muted-foreground">
-                        <CalendarDays className="size-3.5" /> Date
-                      </dt>
-                      <dd className="font-medium tabular-nums">{formatDate(date)}</dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <dt className="inline-flex items-center gap-1.5 text-muted-foreground">
-                        <Clock3 className="size-3.5" /> Time
-                      </dt>
-                      <dd className="font-medium tabular-nums">
-                        {formatTime(choice.slot.start_time)}–{formatTime(choice.slot.end_time)}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-                      <dt className="text-muted-foreground">Total</dt>
-                      <dd className="text-lg font-bold tabular-nums text-primary">
-                        {formatCurrency(price)}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  {holdLive && hold ? (
-                    <div className="grid gap-3">
-                      <div className="hidden lg:block">
-                        <HoldCountdown
-                          key={hold.slot_id}
-                          expiresAt={hold.held_until}
-                          onExpire={expireHold}
-                        />
-                      </div>
-                      <SafepayCheckoutButton
-                        slotId={hold.slot_id}
-                        holdExpired={holdExpired}
-                        amount={price}
-                      />
-                    </div>
-                  ) : (
-                    holdButton
-                  )}
-                </>
-              ) : (
-                <div className="grid gap-3">
-                  <ol className="grid gap-2.5 text-[13px] text-muted-foreground">
-                    <li className="flex gap-2.5">
-                      <span className="font-semibold tabular-nums text-foreground">01</span>
-                      Pick an open time slot.
+            <CardContent>
+              <ul className="grid gap-3 text-sm text-secondary-foreground">
+                {amenities.length ? (
+                  amenities.map((amenity) => (
+                    <li key={amenity} className="flex items-center gap-2 capitalize">
+                      <Check className="size-4 text-primary" />
+                      {amenity}
                     </li>
-                    <li className="flex gap-2.5">
-                      <span className="font-semibold tabular-nums text-foreground">02</span>
-                      We hold the unit while you pay.
-                    </li>
-                    <li className="flex gap-2.5">
-                      <span className="font-semibold tabular-nums text-foreground">03</span>
-                      Your court is confirmed by email.
-                    </li>
-                  </ol>
-                  <p className="border-t border-border pt-3 text-[11px] text-muted-foreground">
-                    One unit is assigned automatically from the units that are free.
-                  </p>
-                </div>
-              )}
+                  ))
+                ) : (
+                  <li className="text-muted-foreground">
+                    Amenities are being updated by the venue.
+                  </li>
+                )}
+              </ul>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="border-white/10 bg-[#18181B]">
             <CardHeader>
-              <CardTitle className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                Amenities
-              </CardTitle>
+              <CardTitle>Good sports etiquette</CardTitle>
             </CardHeader>
-            <CardContent>
-              {amenities.length ? (
-                <ul className="grid grid-cols-2 gap-x-3 gap-y-2 text-[13px] text-muted-foreground">
-                  {amenities.map((amenity) => (
-                    <li key={amenity} className="flex items-center gap-1.5 capitalize">
-                      <Check className="size-3.5 shrink-0 text-primary" />
-                      <span className="truncate">{amenity}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-[13px] text-muted-foreground">
-                  Amenities are being updated by the venue.
-                </p>
-              )}
+            <CardContent className="text-sm leading-6 text-muted-foreground">
+              Arrive on time, respect the space, and keep your booking reference handy at check-in.
             </CardContent>
           </Card>
         </aside>
       </section>
 
-      {choice ? (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 pt-3 sm:px-6">
-            <div className="min-w-0">
-              <p className="truncate text-[11px] tabular-nums text-muted-foreground">
-                {formatDate(date)} · {formatTime(choice.slot.start_time)} · {choice.category}
-              </p>
-              <p className="text-base font-semibold tabular-nums">{formatCurrency(price)}</p>
-            </div>
-            {holdLive && hold ? (
-              <div className="flex shrink-0 flex-col items-end gap-1.5">
-                <HoldCountdown
-                  key={`bar-${hold.slot_id}`}
-                  expiresAt={hold.held_until}
-                  onExpire={expireHold}
-                  compact
-                />
-                <SafepayCheckoutButton
-                  slotId={hold.slot_id}
-                  holdExpired={holdExpired}
-                  amount={price}
-                  compact
-                />
+      <Sheet
+        open={selection !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            resetHold()
+            setSelection(null)
+          }
+        }}
+      >
+        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+          {selection ? (
+            <>
+              <SheetHeader>
+                <span className="mb-2 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                  <Sparkles className="size-5" />
+                </span>
+                <SheetTitle>{selection.label}</SheetTitle>
+                <SheetDescription>
+                  {formatDate(date)} · {formatTime(selection.startTime)}–
+                  {formatTime(selection.endTime)}
+                </SheetDescription>
+              </SheetHeader>
+
+              <div className="grid gap-4 px-4 pb-6">
+                {error ? (
+                  <Notice tone="error" title="Could not hold this time">
+                    {error}
+                  </Notice>
+                ) : null}
+
+                <div className="grid gap-3 rounded-xl border border-white/10 bg-[#18181B] p-4 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-muted-foreground">
+                      <Clock3 className="size-4" /> Time
+                    </span>
+                    <span className="font-semibold tabular-nums">
+                      {formatTime(selection.startTime)}–{formatTime(selection.endTime)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-muted-foreground">
+                      <Users className="size-4" /> Space
+                    </span>
+                    <span className="font-semibold">{selection.label}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">Base Space Rate</span>
+                    <span className="font-semibold tabular-nums">{formatCurrency(basePrice)}</span>
+                  </div>
+                </div>
+
+                {applicableExtras.length > 0 ? (
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-[#18181B] p-4">
+                    <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
+                      <PackagePlus className="size-4" />
+                      Add-On Extras
+                    </p>
+                    <div className="space-y-2.5">
+                      {applicableExtras.map((extra) => {
+                        const qty = extraQuantities[extra.id] ?? 0
+                        return (
+                          <div
+                            key={extra.id}
+                            className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#121212] p-2.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium">{extra.name}</p>
+                              <p className="text-xs tabular-nums text-muted-foreground">
+                                {formatCurrency(extra.price)}
+                                {extra.billing_type === "per_hour" ? "/hr" : " flat"}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="outline"
+                                disabled={qty === 0 || Boolean(holdLogId)}
+                                onClick={() => updateExtraQty(extra.id, -1)}
+                              >
+                                <Minus className="size-3" />
+                              </Button>
+                              <span className="w-5 text-center text-sm font-semibold tabular-nums">
+                                {qty}
+                              </span>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="outline"
+                                disabled={Boolean(holdLogId)}
+                                onClick={() => updateExtraQty(extra.id, 1)}
+                              >
+                                <Plus className="size-3" />
+                              </Button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#18181B] px-4 py-3">
+                  <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                    <LockKeyhole className="size-4" /> Total Payable
+                  </span>
+                  <span className="text-lg font-bold tabular-nums text-primary">
+                    {formatCurrency(totalAmount)}
+                  </span>
+                </div>
+
+                {holdLogId && heldUntil && !holdExpired ? (
+                  <div className="grid gap-4">
+                    <HoldCountdown
+                      key={holdLogId}
+                      expiresAt={heldUntil}
+                      onExpire={() => {
+                        setHoldExpired(true)
+                        void queryClient.invalidateQueries({ queryKey: ["time-chips"] })
+                      }}
+                    />
+                    <SafepayCheckoutButton
+                      slotId={null}
+                      holdLogId={holdLogId}
+                      extras={selectedExtrasPayload}
+                      holdExpired={holdExpired}
+                      amount={totalAmount}
+                    />
+                  </div>
+                ) : (
+                  <Button
+                    size="lg"
+                    className="w-full"
+                    onClick={() => void handleHold()}
+                    disabled={
+                      holdMutation.isPending ||
+                      authLoading ||
+                      (isAuthenticated && !profile) ||
+                      holdExpired
+                    }
+                  >
+                    {holdMutation.isPending ? (
+                      <>
+                        <LockKeyhole className="animate-pulse" /> Holding your time...
+                      </>
+                    ) : holdExpired ? (
+                      "Hold expired — pick the time again"
+                    ) : isAuthenticated ? (
+                      <>
+                        <LockKeyhole /> Hold & continue to payment
+                      </>
+                    ) : (
+                      <>
+                        <LockKeyhole /> Sign in to book
+                      </>
+                    )}
+                  </Button>
+                )}
+
+                <p className="text-center text-xs text-muted-foreground">
+                  Holds are time-limited and automatically released if payment is not completed.
+                </p>
               </div>
-            ) : (
-              <Button
-                size="sm"
-                className="shrink-0"
-                onClick={() => void handleHold()}
-                disabled={holdMutation.isPending || authLoading || holdExpired}
-              >
-                <LockKeyhole />
-                {holdMutation.isPending
-                  ? "Holding…"
-                  : holdExpired
-                    ? "Pick again"
-                    : isAuthenticated
-                      ? "Hold & pay"
-                      : "Sign in"}
-              </Button>
-            )}
+            </>
+          ) : null}
+        </SheetContent>
+      </Sheet>
+    </main>
+  )
+}
+
+function UnitBookingCard({
+  unit,
+  timeWindows,
+  date,
+  onPick,
+}: {
+  unit: ResourceRow
+  timeWindows: Array<{ startTime: string; endTime: string }>
+  date: string
+  onPick: (window: { startTime: string; endTime: string }) => void
+}) {
+  const isMaintenance = unit.operational_status === "maintenance"
+
+  return (
+    <div className="rounded-xl border border-white/[0.08] bg-[#121212] p-3.5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold">{unit.name}</span>
+            {unit.category ? (
+              <Badge variant="outline" className="text-[10px]">
+                {unit.category}
+              </Badge>
+            ) : null}
+            {isMaintenance ? (
+              <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-300">
+                Maintenance
+              </Badge>
+            ) : null}
           </div>
         </div>
-      ) : null}
-    </main>
+        <span className="text-sm font-semibold tabular-nums text-primary">
+          {formatCurrency(unit.hourly_rate)}/hr
+        </span>
+      </div>
+
+      {isMaintenance ? (
+        <p className="mt-2 text-xs text-amber-300/80">
+          Temporarily unavailable for maintenance.
+        </p>
+      ) : timeWindows.length === 0 ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          No remaining hours on {formatDate(date)}.
+        </p>
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {timeWindows.map((win) => (
+            <Button
+              key={`${unit.id}-${win.startTime}`}
+              type="button"
+              size="xs"
+              variant="outline"
+              className="border-white/10 bg-[#18181B] tabular-nums hover:border-primary"
+              onClick={() => onPick(win)}
+            >
+              {formatTime(win.startTime)}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

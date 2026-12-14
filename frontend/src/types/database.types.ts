@@ -268,40 +268,61 @@ export type Database = {
       }
       resources: {
         Row: {
+          auto_fallback_on_maintenance: boolean
+          bundle_discount_type: string
+          bundle_discount_value: number
           category: string | null
+          container_booking_mode: string
           created_at: string
           hourly_rate: number
           id: string
           is_active: boolean | null
+          is_zone: boolean
           metadata: Json
           name: string
+          operational_status: string
           parent_id: string | null
+          sort_order: number
           sport_id: string | null
           updated_at: string
           venue_id: string
         }
         Insert: {
+          auto_fallback_on_maintenance?: boolean
+          bundle_discount_type?: string
+          bundle_discount_value?: number
           category?: string | null
+          container_booking_mode?: string
           created_at?: string
           hourly_rate?: number
           id?: string
           is_active?: boolean | null
+          is_zone?: boolean
           metadata?: Json
           name: string
+          operational_status?: string
           parent_id?: string | null
+          sort_order?: number
           sport_id?: string | null
           updated_at?: string
           venue_id: string
         }
         Update: {
+          auto_fallback_on_maintenance?: boolean
+          bundle_discount_type?: string
+          bundle_discount_value?: number
           category?: string | null
+          container_booking_mode?: string
           created_at?: string
           hourly_rate?: number
           id?: string
           is_active?: boolean | null
+          is_zone?: boolean
           metadata?: Json
           name?: string
+          operational_status?: string
           parent_id?: string | null
+          sort_order?: number
           sport_id?: string | null
           updated_at?: string
           venue_id?: string
@@ -425,6 +446,87 @@ export type Database = {
         }
         Relationships: []
       }
+      venue_extras: {
+        Row: {
+          billing_type: string
+          created_at: string
+          description: string | null
+          id: string
+          is_active: boolean
+          name: string
+          price: number
+          scope: string
+          venue_id: string
+        }
+        Insert: {
+          billing_type: string
+          created_at?: string
+          description?: string | null
+          id?: string
+          is_active?: boolean
+          name: string
+          price: number
+          scope?: string
+          venue_id: string
+        }
+        Update: {
+          billing_type?: string
+          created_at?: string
+          description?: string | null
+          id?: string
+          is_active?: boolean
+          name?: string
+          price?: number
+          scope?: string
+          venue_id?: string
+        }
+        Relationships: []
+      }
+      resource_extras: {
+        Row: {
+          extra_id: string
+          resource_id: string
+        }
+        Insert: {
+          extra_id: string
+          resource_id: string
+        }
+        Update: {
+          extra_id?: string
+          resource_id?: string
+        }
+        Relationships: []
+      }
+      booking_extras: {
+        Row: {
+          billing_type_snapshot: string
+          booking_id: string
+          extra_id: string
+          id: string
+          line_total: number
+          quantity: number
+          unit_price_snapshot: number
+        }
+        Insert: {
+          billing_type_snapshot: string
+          booking_id: string
+          extra_id: string
+          id?: string
+          line_total: number
+          quantity: number
+          unit_price_snapshot: number
+        }
+        Update: {
+          billing_type_snapshot?: string
+          booking_id?: string
+          extra_id?: string
+          id?: string
+          line_total?: number
+          quantity?: number
+          unit_price_snapshot?: number
+        }
+        Relationships: []
+      }
       venue_team: {
         Row: {
           created_at: string | null
@@ -537,6 +639,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      calculate_resource_hourly_rate: {
+        Args: { p_resource_id: string }
+        Returns: number
+      }
       confirm_booking_with_payment: {
         Args: {
           p_amount_paid: number

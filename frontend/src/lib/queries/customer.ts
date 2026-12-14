@@ -8,6 +8,7 @@ import type {
   ResourceRow,
   SlotRow,
   SlotStatus,
+  VenueExtraRow,
   VenueRow,
 } from "@/lib/database.types"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
@@ -44,7 +45,7 @@ const publicVenueFields =
   "id, name, slug, description, address, coordinates, area_id, status, avg_rating, amenities, max_advance_booking_days, operating_hours, subscription_tier, created_at, updated_at"
 /** Public resource fields; `category` is the display/grouping label. */
 const resourceFields =
-  "id, venue_id, name, category, hourly_rate, metadata, parent_id, is_active, created_at, updated_at"
+  "id, venue_id, name, category, hourly_rate, metadata, parent_id, is_active, is_zone, container_booking_mode, bundle_discount_type, bundle_discount_value, auto_fallback_on_maintenance, operational_status, sort_order, created_at, updated_at"
 const publicSlotFields =
   "id, court_id, date, start_time, end_time, status"
 const customerBookingFields =
@@ -288,6 +289,64 @@ export async function holdSlot(input: {
   const held = result[0]
   if (!held) throw new Error("Slot is not available")
   return held
+}
+
+export type PublicVenueExtra = VenueExtraRow & {
+  resource_ids: string[]
+}
+
+export async function fetchPublicVenueExtras(venueId: string): Promise<PublicVenueExtra[]> {
+  if (!isSupabaseConfigured()) return []
+  const supabase = getSupabaseBrowserClient()
+  const { data: extras, error } = await supabase
+    .from("venue_extras")
+    .select("id, venue_id, name, description, price, billing_type, scope, is_active, created_at")
+    .eq("venue_id", venueId)
+    .eq("is_active", true)
+    .order("created_at", { ascending: true })
+  handleError(error)
+  if (!extras || extras.length === 0) return []
+
+  const extraIds = extras.map((e) => e.id)
+  const { data: links, error: linkError } = await supabase
+    .from("resource_extras")
+    .select("resource_id, extra_id")
+    .in("extra_id", extraIds)
+  handleError(linkError)
+
+  const linkMap = new Map<string, string[]>()
+  for (const row of links ?? []) {
+    const list = linkMap.get(row.extra_id) ?? []
+    list.push(row.resource_id)
+    linkMap.set(row.extra_id, list)
+  }
+
+  return extras.map((extra) => ({
+    ...extra,
+    resource_ids: linkMap.get(extra.id) ?? [],
+  }))
+}
+
+export async function holdResourceTime(params: {
+  resourceId: string
+  startTime: string
+  endTime: string
+  userId: string
+}): Promise<string> {
+  requireConfigured()
+  const { data, error } = await getSupabaseBrowserClient().rpc("hold_resource_time", {
+    p_resource_id: params.resourceId,
+    p_start_time: params.startTime,
+    p_end_time: params.endTime,
+    p_user_id: params.userId,
+  })
+  if (error) {
+    throw new Error(getHoldSlotErrorMessage(error.message))
+  }
+  if (!data) {
+    throw new Error("Could not reserve this time window. Please try again.")
+  }
+  return data
 }
 
 /* -------------------------------------------------------------------------- */

@@ -46,6 +46,7 @@ export class FixtureTracker {
     category?: string;
     hourlyRate?: number;
     parentId?: string | null;
+    isZone?: boolean;
   }): Promise<string> {
     const { data, error } = await this.admin
       .from("resources")
@@ -55,6 +56,7 @@ export class FixtureTracker {
         category: options.category ?? "Futsal",
         hourly_rate: options.hourlyRate ?? 3000,
         parent_id: options.parentId ?? null,
+        is_zone: options.isZone ?? false,
       })
       .select("id")
       .single();

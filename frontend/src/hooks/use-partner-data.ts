@@ -5,6 +5,8 @@ import type {
   ProfileUpdate,
   ResourceInsert,
   ResourceUpdate,
+  VenueExtraInsert,
+  VenueExtraUpdate,
   VenueUpdate,
   WeeklyOperatingHours,
 } from "@/lib/database.types"
@@ -15,15 +17,19 @@ import {
   createVenue,
   createWalkInBooking,
   deleteResource,
+  deleteVenueExtra,
   fetchOwnedBookings,
   fetchOwnedTeamMembers,
   fetchOwnedVenues,
   fetchOwnerSlots,
+  fetchUpcomingBookingsForVenue,
   fetchVenueBookings,
+  fetchVenueExtras,
   inviteTeamMember,
   markBookingCompleted,
   markBookingNoShow,
   publishVenue,
+  saveVenueExtra,
   setOwnerSlotStatus,
   submitVenueForReview,
   updateResource,
@@ -271,5 +277,45 @@ export function useVenueImageUploadMutation() {
   return useMutation({
     mutationFn: ({ file, folder }: { file: File; folder: string }) =>
       uploadImageToCloudinary(file, folder),
+  })
+}
+
+export function useVenueExtras(venueId: string | null) {
+  return useQuery({
+    queryKey: ["partner", "extras", venueId],
+    queryFn: () => fetchVenueExtras(venueId!),
+    enabled: Boolean(venueId),
+  })
+}
+
+export function useSaveVenueExtraMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: {
+      id?: string
+      values: VenueExtraInsert | VenueExtraUpdate
+      resourceIds: string[]
+    }) => saveVenueExtra(params),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner", "extras"] })
+    },
+  })
+}
+
+export function useDeleteVenueExtraMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (extraId: string) => deleteVenueExtra(extraId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner", "extras"] })
+    },
+  })
+}
+
+export function useUpcomingVenueBookings(venueId: string | null) {
+  return useQuery({
+    queryKey: ["partner", "upcoming-bookings", venueId],
+    queryFn: () => fetchUpcomingBookingsForVenue(venueId!),
+    enabled: Boolean(venueId),
   })
 }
