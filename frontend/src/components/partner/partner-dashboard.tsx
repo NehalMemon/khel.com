@@ -25,6 +25,7 @@ import { Notice } from "@/components/app/notice"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { MetricCard } from "@/components/app/metric-card"
 import { StatusBadge } from "@/components/app/status-badge"
+import { DraftVenueSetupWizard } from "@/components/partner/draft-venue-setup-wizard"
 import { VenueManager } from "@/components/partner/venue-manager"
 import { useAuth } from "@/components/auth/auth-provider"
 import {
@@ -32,7 +33,7 @@ import {
   usePartnerVenues,
   useSubmitVenueMutation,
 } from "@/hooks/use-partner-data"
-import type { VenueRow } from "@/lib/database.types"
+import type { VenueWithResources } from "@/lib/queries/partner"
 import { formatCurrency, getErrorMessage, isPendingPhone } from "@/lib/utils"
 
 export function PartnerDashboard() {
@@ -53,7 +54,7 @@ export function PartnerDashboard() {
     0,
   )
   const phonePending = isPendingPhone(profile?.phone)
-  const managedVenue: VenueRow | undefined =
+  const managedVenue: VenueWithResources | undefined =
     managedVenueId === "new"
       ? undefined
       : (venues.find((venue) => venue.id === managedVenueId) ?? venues[0])
@@ -157,6 +158,22 @@ export function PartnerDashboard() {
               </Link>
             </Button>
           }
+        />
+      ) : null}
+
+      {venues.some((venue) => venue.status === "draft") ? (
+        <DraftVenueSetupWizard
+          key={
+            managedVenue?.status === "draft"
+              ? managedVenue.id
+              : venues.find((venue) => venue.status === "draft")?.id
+          }
+          venue={
+            managedVenue?.status === "draft"
+              ? managedVenue
+              : (venues.find((venue) => venue.status === "draft") ?? venues[0])
+          }
+          phonePending={phonePending}
         />
       ) : null}
 

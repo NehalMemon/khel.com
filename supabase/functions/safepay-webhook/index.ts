@@ -103,7 +103,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   try {
-    // 1. Extract Safepay Signature Header and raw body
     const signature = req.headers.get("x-sfpy-signature") ?? req.headers.get("X-SFPY-SIGNATURE");
     if (!signature || signature.trim().length === 0) {
       return jsonResponse({ error: "Missing webhook signature" }, 401);
@@ -114,7 +113,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Empty payload" }, 400);
     }
 
-    // 2. Verify the HMAC SHA-256 signature with constant-time comparison
     const webhookSecret =
       Deno.env.get("SAFEPAY_WEBHOOK_SECRET") ?? Deno.env.get("SAFEPAY_SECRET_KEY");
     if (!webhookSecret) {
@@ -127,7 +125,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Invalid webhook signature" }, 401);
     }
 
-    // 3. Parse and validate JSON payload
     let rawBody: unknown;
     try {
       rawBody = JSON.parse(payload);
@@ -148,7 +145,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     const data = validationResult.data;
 
-    // Ignore non-success events cleanly
     if (data.event !== "payment.succeeded") {
       return jsonResponse({ message: `Ignored event type: ${data.event}` }, 200);
     }
@@ -166,11 +162,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     const amountPaid = Number(rawAmount);
-    if (rawAmount === undefined || !Number.isFinite(amountPaid) || amountPaid <= 0) {
+    if (
+      rawAmount === undefined ||
+      !Number.isFinite(amountPaid) ||
+      amountPaid <= 0 ||
+      amountPaid > 100_000_000
+    ) {
       return jsonResponse({ error: "Missing or invalid payment amount in payload" }, 400);
     }
 
-    // 4. Initialize Supabase Admin Client (service_role required by confirm_booking_with_payment)
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
@@ -183,7 +183,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    // 5. Atomically settle booking via confirm_booking_with_payment RPC
     const { data: bookingRef, error: rpcError } = await supabaseAdmin.rpc(
       "confirm_booking_with_payment",
       {
@@ -206,6 +205,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       if (rpcError.message.includes("Booking not found")) {
         return jsonResponse({ error: `Booking not found: ${bookingId}` }, 404);
+      }
+
+      if (rpcError.message.includes("Payment amount")) {
+        return jsonResponse({ error: rpcError.message }, 400);
       }
 
       console.error("confirm_booking_with_payment RPC error:", rpcError.message);

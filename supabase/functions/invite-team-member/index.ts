@@ -21,7 +21,6 @@ serve(async (req: Request) => {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   };
 
-  // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -41,7 +40,6 @@ serve(async (req: Request) => {
 
     const { email, venue_id, permissions } = parseResult.data;
 
-    // 1. Authenticate the caller (Venue Owner)
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) throw new Error("Unauthorized caller: Missing Authorization header");
 
@@ -57,14 +55,12 @@ serve(async (req: Request) => {
     const { data: { user }, error: authError } = await supabaseClient.auth.getUser(jwt);
     if (authError || !user) throw new Error("Unauthorized caller");
 
-    // 2. Initialize Admin Client for secure reads/writes
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
       { auth: { autoRefreshToken: false, persistSession: false } }
     );
 
-    // 3. Verify the caller actually owns the venue (or is platform admin)
     const { data: venue, error: venueError } = await supabaseAdmin
       .from('venues')
       .select('id, owner_id')
@@ -76,7 +72,6 @@ serve(async (req: Request) => {
     }
 
     if (venue.owner_id !== user.id) {
-      // Check if caller is platform admin before rejecting
       const { data: callerProfile } = await supabaseAdmin
         .from('profiles')
         .select('role')
@@ -88,8 +83,6 @@ serve(async (req: Request) => {
       }
     }
 
-    // 4. Send the Auth Invitation
-    // Note: handle_new_user trigger will automatically create their profile record
     let newUserId: string;
     const { data: authData, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
       data: { 
@@ -99,7 +92,6 @@ serve(async (req: Request) => {
     });
 
     if (inviteError) {
-      // If user already exists in auth, retrieve existing user ID
       const { data: existingUsers } = await supabaseAdmin.auth.admin.listUsers();
       const existing = existingUsers?.users?.find(u => u.email?.toLowerCase() === email.toLowerCase());
       if (existing) {
@@ -113,7 +105,21 @@ serve(async (req: Request) => {
       throw new Error("Failed to invite user.");
     }
 
-    // 5. Assign Permissions in the venue_team table
+    const { data: inviteeProfile } = await supabaseAdmin
+      .from("profiles")
+      .select("role")
+      .eq("id", newUserId)
+      .maybeSingle();
+
+    if (inviteeProfile?.role === "customer") {
+      const { error: staffRoleErr } = await supabaseAdmin
+        .from("profiles")
+        .update({ role: "venue_staff" })
+        .eq("id", newUserId);
+
+      if (staffRoleErr) throw staffRoleErr;
+    }
+
     const { error: teamError } = await supabaseAdmin
       .from('venue_team')
       .upsert({
