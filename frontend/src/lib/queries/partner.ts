@@ -10,6 +10,9 @@ import {
   type SlotRow,
   type SlotStatus,
   type UserRole,
+  type VenueExtraInsert,
+  type VenueExtraRow,
+  type VenueExtraUpdate,
   type VenueInsert,
   type VenueRow,
   type VenueUpdate,
@@ -29,7 +32,7 @@ import {
 const venueFields =
   "id, owner_id, name, slug, description, address, coordinates, area_id, status, avg_rating, amenities, max_advance_booking_days, operating_hours, subscription_tier, created_at, updated_at"
 const resourceFields =
-  "id, venue_id, name, category, hourly_rate, metadata, parent_id, is_active, created_at, updated_at"
+  "id, venue_id, name, category, hourly_rate, metadata, parent_id, is_active, is_zone, container_booking_mode, bundle_discount_type, bundle_discount_value, auto_fallback_on_maintenance, operational_status, sort_order, created_at, updated_at"
 const slotFields = "id, court_id, date, start_time, end_time, status, held_by, held_until"
 const partnerBookingFields =
   "id, booking_ref, slot_id, resource_id, venue_id, status, payment_status, total_charged, venue_payout_amount, start_time, end_time, created_at, updated_at"
@@ -636,4 +639,129 @@ export async function uploadImageToCloudinary(
 
 export function formatQueryError(error: unknown): string {
   return getErrorMessage(error)
+}
+
+export type VenueExtraWithResources = VenueExtraRow & {
+  resource_ids: string[]
+}
+
+export async function calculateBundleHourlyRate(resourceId: string): Promise<number> {
+  requireConfigured()
+  const { data, error } = await getSupabaseBrowserClient().rpc(
+    "calculate_resource_hourly_rate",
+    { p_resource_id: resourceId },
+  )
+  handleError(error)
+  return Number(data ?? 0)
+}
+
+export async function fetchVenueExtras(venueId: string): Promise<VenueExtraWithResources[]> {
+  if (!isSupabaseConfigured()) return []
+  const supabase = getSupabaseBrowserClient()
+  const { data: extras, error } = await supabase
+    .from("venue_extras")
+    .select("id, venue_id, name, description, price, billing_type, scope, is_active, created_at")
+    .eq("venue_id", venueId)
+    .order("created_at", { ascending: true })
+  handleError(error)
+  if (!extras || extras.length === 0) return []
+
+  const extraIds = extras.map((e) => e.id)
+  const { data: links, error: linkError } = await supabase
+    .from("resource_extras")
+    .select("resource_id, extra_id")
+    .in("extra_id", extraIds)
+  handleError(linkError)
+
+  const linkMap = new Map<string, string[]>()
+  for (const row of links ?? []) {
+    const list = linkMap.get(row.extra_id) ?? []
+    list.push(row.resource_id)
+    linkMap.set(row.extra_id, list)
+  }
+
+  return extras.map((extra) => ({
+    ...extra,
+    resource_ids: linkMap.get(extra.id) ?? [],
+  }))
+}
+
+export async function saveVenueExtra(params: {
+  id?: string
+  values: VenueExtraInsert | VenueExtraUpdate
+  resourceIds: string[]
+}): Promise<VenueExtraWithResources> {
+  requireConfigured()
+  const supabase = getSupabaseBrowserClient()
+
+  let saved: VenueExtraRow
+  if (params.id) {
+    const { data, error } = await supabase
+      .from("venue_extras")
+      .update(params.values as VenueExtraUpdate)
+      .eq("id", params.id)
+      .select("id, venue_id, name, description, price, billing_type, scope, is_active, created_at")
+      .single()
+    handleError(error)
+    saved = data as VenueExtraRow
+  } else {
+    const { data, error } = await supabase
+      .from("venue_extras")
+      .insert(params.values as VenueExtraInsert)
+      .select("id, venue_id, name, description, price, billing_type, scope, is_active, created_at")
+      .single()
+    handleError(error)
+    saved = data as VenueExtraRow
+  }
+
+  const { error: deleteErr } = await supabase
+    .from("resource_extras")
+    .delete()
+    .eq("extra_id", saved.id)
+  handleError(deleteErr)
+
+  const uniqueResourceIds =
+    saved.scope === "selected_resources" ? Array.from(new Set(params.resourceIds)) : []
+
+  if (uniqueResourceIds.length > 0) {
+    const { error: insertErr } = await supabase
+      .from("resource_extras")
+      .insert(
+        uniqueResourceIds.map((resourceId) => ({
+          extra_id: saved.id,
+          resource_id: resourceId,
+        })),
+      )
+    handleError(insertErr)
+  }
+
+  return {
+    ...saved,
+    resource_ids: uniqueResourceIds,
+  }
+}
+
+export async function deleteVenueExtra(extraId: string): Promise<void> {
+  requireConfigured()
+  const { error } = await getSupabaseBrowserClient()
+    .from("venue_extras")
+    .delete()
+    .eq("id", extraId)
+  handleError(error)
+}
+
+export async function fetchUpcomingBookingsForVenue(
+  venueId: string,
+): Promise<PartnerBookingRow[]> {
+  if (!isSupabaseConfigured()) return []
+  const nowIso = new Date().toISOString()
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("bookings")
+    .select(partnerBookingFields)
+    .eq("venue_id", venueId)
+    .in("status", ["confirmed", "pending"])
+    .gte("end_time", nowIso)
+    .order("start_time", { ascending: true })
+  handleError(error)
+  return (data ?? []) as PartnerBookingRow[]
 }

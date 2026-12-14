@@ -53,11 +53,27 @@ export class CheckoutNotConfiguredError extends Error {
  * Function's error message (slot no longer held, venue not configured, …)
  * so the UI can show it verbatim.
  */
-export async function createPendingBooking(slotId: string): Promise<PendingBooking> {
+export type CreatePendingBookingOptions = {
+  slotId?: string
+  holdLogId?: string
+  extras?: Array<{ extra_id: string; quantity: number }>
+}
+
+export async function createPendingBooking(
+  slotIdOrOptions: string | CreatePendingBookingOptions,
+): Promise<PendingBooking> {
   if (!isSupabaseConfigured()) throw new CheckoutNotConfiguredError()
+  const options: CreatePendingBookingOptions =
+    typeof slotIdOrOptions === "string" ? { slotId: slotIdOrOptions } : slotIdOrOptions
+
+  const body: Record<string, unknown> = {}
+  if (options.slotId) body.slot_id = options.slotId
+  if (options.holdLogId) body.hold_log_id = options.holdLogId
+  if (options.extras && options.extras.length > 0) body.extras = options.extras
+
   const { data, error } = await getSupabaseBrowserClient().functions.invoke(
     "initiate-checkout",
-    { body: { slot_id: slotId } },
+    { body },
   )
   if (error) throw new Error(error.message || "Could not start checkout.")
   const payload = (data ?? {}) as InitiateCheckoutResponse

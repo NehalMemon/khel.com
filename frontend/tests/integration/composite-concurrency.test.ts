@@ -52,6 +52,7 @@ describe("Invariant 1: Composite Resource Concurrency (public.hold_resource_time
       name: "Full Arena (Parent)",
       category: "Futsal",
       hourlyRate: 6000,
+      isZone: true,
     });
 
     childResourceId = await tracker.createResource({

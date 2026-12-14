@@ -118,6 +118,12 @@ export type VenueTeamRow = Tables<"venue_team">
 export type VenueTeamInsert = TablesInsert<"venue_team">
 export type VenueTeamUpdate = Partial<Pick<VenueTeamInsert, "permissions">>
 
+export type VenueExtraRow = Tables<"venue_extras">
+export type VenueExtraInsert = TablesInsert<"venue_extras">
+export type VenueExtraUpdate = Partial<Omit<VenueExtraInsert, "venue_id">>
+export type ResourceExtraRow = Tables<"resource_extras">
+export type BookingExtraRow = Tables<"booking_extras">
+
 export type VenueApplicationRow = Tables<"venue_applications">
 export type VenueApplicationInsert = TablesInsert<"venue_applications">
 export type VenueApplicationUpdate = Partial<
