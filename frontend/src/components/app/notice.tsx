@@ -5,10 +5,11 @@ import { cn } from "@/lib/utils"
 
 type NoticeTone = "info" | "success" | "warning" | "error"
 
+/* The tone colour applies to the icon and title only; the body stays muted. */
 const toneClasses: Record<NoticeTone, string> = {
   info: "border-info/25 bg-info/10 text-info",
-  success: "border-success/25 bg-success/10 text-success",
-  warning: "border-warning/30 bg-warning/10 text-warning-foreground",
+  success: "border-slot-available-line bg-slot-available-soft text-success",
+  warning: "border-warning/30 bg-warning/10 text-warning",
   error: "border-destructive/25 bg-destructive/10 text-destructive",
 }
 

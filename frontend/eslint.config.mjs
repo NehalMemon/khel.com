@@ -9,6 +9,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // Build output from a nested checkout or a stale install.
+    "**/.next/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

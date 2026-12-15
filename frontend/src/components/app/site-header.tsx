@@ -48,10 +48,11 @@ export function SiteHeader() {
   }
 
   return (
-    <header className="sticky top-0 z-40 border-b border-foreground/8 bg-background/90 backdrop-blur-xl">
-      <div className="mx-auto flex h-17 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <Logo />
-        <nav className="hidden items-center gap-1 md:flex">
+    <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-xl">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center gap-6">
+          <Logo />
+          <nav className="hidden items-center gap-1 md:flex">
           {links.map((link) => (
             <Link
               key={link.href}
@@ -64,8 +65,9 @@ export function SiteHeader() {
             >
               {link.label}
             </Link>
-          ))}
-        </nav>
+            ))}
+          </nav>
+        </div>
         <div className="hidden items-center gap-2 md:flex">
           {isAuthenticated ? (
             <>
@@ -118,7 +120,7 @@ export function SiteHeader() {
         </div>
       </div>
       {open ? (
-        <div className="border-t bg-card px-4 py-3 md:hidden">
+        <div className="border-t border-border bg-card px-4 py-3 md:hidden">
           <nav className="grid gap-1">
             {links.map((link) => (
               <Link

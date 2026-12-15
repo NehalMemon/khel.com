@@ -1,4 +1,4 @@
-import type { Metadata } from "next"
+import type { Metadata, Viewport } from "next"
 import "./globals.css"
 import { AuthProvider } from "@/components/auth/auth-provider"
 import { QueryProvider } from "@/components/app/query-provider"
@@ -13,10 +13,15 @@ export const metadata: Metadata = {
   description: "Discover and book indoor sports venues across Karachi.",
 }
 
+export const viewport: Viewport = {
+  themeColor: "#121212",
+  colorScheme: "dark",
+}
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen antialiased" suppressHydrationWarning>
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body className="min-h-screen bg-background text-foreground" suppressHydrationWarning>
         <QueryProvider>
           <AuthProvider>
             <NotificationProvider>{children}</NotificationProvider>
