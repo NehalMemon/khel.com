@@ -1,0 +1,428 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import { format, startOfDay, endOfDay, subDays } from "date-fns"
+import type { DateRange } from "react-day-picker"
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  XAxis,
+  YAxis,
+} from "recharts"
+import {
+  Activity,
+  CalendarDays,
+  Clock,
+  DollarSign,
+  ShieldAlert,
+  TrendingUp,
+} from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Calendar } from "@/components/ui/calendar"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/components/ui/chart"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Notice } from "@/components/app/notice"
+import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
+import { useVenueAnalytics } from "@/hooks/use-partner-data"
+import { formatCurrency } from "@/lib/utils"
+
+type PresetRange = "today" | "7d" | "30d" | "90d" | "custom"
+
+const PIE_COLORS = [
+  "#10b981",
+  "#3b82f6",
+  "#f59e0b",
+  "#ec4899",
+  "#8b5cf6",
+  "#06b6d4",
+]
+
+const trendChartConfig: ChartConfig = {
+  earnings_pkr: { label: "Earnings (PKR)", color: "#10b981" },
+  bookings_count: { label: "Bookings", color: "#3b82f6" },
+}
+
+const hoursChartConfig: ChartConfig = {
+  bookings_count: { label: "Bookings", color: "#10b981" },
+}
+
+const categoryChartConfig: ChartConfig = {
+  earnings_pkr: { label: "Earnings (PKR)", color: "#10b981" },
+}
+
+function getPresetBounds(preset: Exclude<PresetRange, "custom">): { from: Date; to: Date } {
+  const now = new Date()
+  const to = endOfDay(now)
+  if (preset === "today") return { from: startOfDay(now), to }
+  if (preset === "7d") return { from: startOfDay(subDays(now, 6)), to }
+  if (preset === "30d") return { from: startOfDay(subDays(now, 29)), to }
+  return { from: startOfDay(subDays(now, 89)), to }
+}
+
+export default function PartnerDashboardOverviewPage() {
+  const { activeVenue, can } = useVenuePermissions()
+  const [preset, setPreset] = useState<PresetRange>("30d")
+  const [customRange, setCustomRange] = useState<DateRange | undefined>(() => {
+    const { from, to } = getPresetBounds("30d")
+    return { from, to }
+  })
+
+  const { startTs, endTs, rangeLabel } = useMemo(() => {
+    if (preset === "custom" && customRange?.from) {
+      const from = startOfDay(customRange.from)
+      const to = endOfDay(customRange.to ?? customRange.from)
+      return {
+        startTs: from.toISOString(),
+        endTs: to.toISOString(),
+        rangeLabel: `${format(from, "MMM d")} – ${format(to, "MMM d, yyyy")}`,
+      }
+    }
+    const { from, to } = getPresetBounds(preset === "custom" ? "30d" : preset)
+    return {
+      startTs: from.toISOString(),
+      endTs: to.toISOString(),
+      rangeLabel: `${format(from, "MMM d")} – ${format(to, "MMM d, yyyy")}`,
+    }
+  }, [preset, customRange])
+
+  const analyticsQuery = useVenueAnalytics({
+    venueId: activeVenue?.id ?? null,
+    startTs,
+    endTs,
+  })
+
+  if (!can("view_analytics")) {
+    return (
+      <Card>
+        <CardContent className="flex items-center gap-3 py-10 text-sm text-muted-foreground">
+          <ShieldAlert className="size-5 text-destructive" />
+          You do not have permission to view analytics for this branch.
+        </CardContent>
+      </Card>
+    )
+  }
+
+  if (!activeVenue) {
+    return (
+      <Card>
+        <CardContent className="py-10 text-center text-sm text-muted-foreground">
+          Create or select a venue branch to view analytics.
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const data = analyticsQuery.data
+  const summary = data?.summary
+  const peakHour = (data?.peak_hours ?? []).reduce(
+    (best, cur) => (cur.bookings_count > best.bookings_count ? cur : best),
+    { hour: 0, bookings_count: 0, earnings_pkr: 0 },
+  )
+
+  const peakWindowLabel =
+    peakHour.bookings_count > 0
+      ? `${String(peakHour.hour).padStart(2, "0")}:00 – ${String((peakHour.hour + 1) % 24).padStart(2, "0")}:00`
+      : "No bookings yet"
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{activeVenue.name}</h1>
+          <p className="text-sm text-muted-foreground">
+            Venue analytics · <span className="tabular-nums">{rangeLabel}</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs
+            value={preset}
+            onValueChange={(value) => setPreset(value as PresetRange)}
+          >
+            <TabsList>
+              <TabsTrigger value="today">Today</TabsTrigger>
+              <TabsTrigger value="7d">7D</TabsTrigger>
+              <TabsTrigger value="30d">30D</TabsTrigger>
+              <TabsTrigger value="90d">90D</TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant={preset === "custom" ? "default" : "outline"} size="sm">
+                <CalendarDays className="size-4" />
+                Custom
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0" align="end">
+              <Calendar
+                mode="range"
+                selected={customRange}
+                onSelect={(range) => {
+                  setCustomRange(range)
+                  if (range?.from) setPreset("custom")
+                }}
+                numberOfMonths={1}
+              />
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+
+      {analyticsQuery.isError ? (
+        <Notice tone="error" title="Could not load analytics">
+          {analyticsQuery.error instanceof Error
+            ? analyticsQuery.error.message
+            : "Unknown error"}
+        </Notice>
+      ) : null}
+
+      {analyticsQuery.isPending ? (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+          </div>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Skeleton className="h-72" />
+            <Skeleton className="h-72" />
+          </div>
+          <Skeleton className="h-64" />
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Total Earnings (PKR)
+                </CardTitle>
+                <DollarSign className="size-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums">
+                  {formatCurrency(summary?.total_earnings_pkr ?? 0)}
+                </div>
+                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                  Includes {formatCurrency(summary?.extras_earnings_pkr ?? 0)} add-on extras
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Confirmed Bookings
+                </CardTitle>
+                <TrendingUp className="size-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums">
+                  {summary?.total_bookings ?? 0}
+                </div>
+                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                  Avg {formatCurrency(summary?.avg_booking_value_pkr ?? 0)} ·{" "}
+                  {summary?.cancelled_bookings ?? 0} cancelled
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Peak Booking Window
+                </CardTitle>
+                <Clock className="size-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums">{peakWindowLabel}</div>
+                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                  {peakHour.bookings_count} confirmed booking
+                  {peakHour.bookings_count === 1 ? "" : "s"} in peak hour
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Active Inventory
+                </CardTitle>
+                <Activity className="size-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tabular-nums">
+                  {summary?.active_units_count ?? 0} operational
+                </div>
+                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                  {summary?.maintenance_units_count ?? 0} under maintenance
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Earnings & Bookings Trend</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ChartContainer config={trendChartConfig} className="h-64 w-full">
+                  <AreaChart data={data?.daily_trend ?? []}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(v: string) => v.slice(5)}
+                    />
+                    <YAxis tickLine={false} axisLine={false} width={56} />
+                    <ChartTooltip content={<ChartTooltipContent />} />
+                    <Area
+                      type="monotone"
+                      dataKey="earnings_pkr"
+                      stroke="#10b981"
+                      fill="#10b981"
+                      fillOpacity={0.2}
+                    />
+                  </AreaChart>
+                </ChartContainer>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Peak Booking Hours (00:00–23:00)</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ChartContainer config={hoursChartConfig} className="h-64 w-full">
+                  <BarChart data={data?.peak_hours ?? []}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis
+                      dataKey="hour"
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(h: number) => `${String(h).padStart(2, "0")}`}
+                    />
+                    <YAxis tickLine={false} axisLine={false} width={32} allowDecimals={false} />
+                    <ChartTooltip content={<ChartTooltipContent />} />
+                    <Bar dataKey="bookings_count" fill="#10b981" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ChartContainer>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[0.42fr_0.58fr]">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Category Revenue Share</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {(data?.category_breakdown ?? []).length === 0 ? (
+                  <p className="py-12 text-center text-sm text-muted-foreground">
+                    No confirmed revenue in this date range.
+                  </p>
+                ) : (
+                  <ChartContainer config={categoryChartConfig} className="h-64 w-full">
+                    <PieChart>
+                      <ChartTooltip content={<ChartTooltipContent />} />
+                      <Pie
+                        data={data?.category_breakdown ?? []}
+                        dataKey="earnings_pkr"
+                        nameKey="category"
+                        innerRadius={52}
+                        outerRadius={84}
+                        paddingAngle={2}
+                      >
+                        {(data?.category_breakdown ?? []).map((entry, idx) => (
+                          <Cell
+                            key={entry.category}
+                            fill={PIE_COLORS[idx % PIE_COLORS.length]}
+                          />
+                        ))}
+                      </Pie>
+                    </PieChart>
+                  </ChartContainer>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Top Performing Resources</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {(data?.top_resources ?? []).length === 0 ? (
+                  <p className="py-12 text-center text-sm text-muted-foreground">
+                    No resource bookings recorded in this period.
+                  </p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Resource</TableHead>
+                        <TableHead>Category</TableHead>
+                        <TableHead>Type</TableHead>
+                        <TableHead className="text-right">Bookings</TableHead>
+                        <TableHead className="text-right">Hours</TableHead>
+                        <TableHead className="text-right">Earnings</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(data?.top_resources ?? []).map((row) => (
+                        <TableRow key={row.resource_id}>
+                          <TableCell className="font-medium">{row.name}</TableCell>
+                          <TableCell>{row.category}</TableCell>
+                          <TableCell>
+                            <Badge variant={row.is_zone ? "default" : "secondary"}>
+                              {row.is_zone ? "Zone" : "Unit"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {row.bookings_count}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {Number(row.booked_hours).toFixed(1)}h
+                          </TableCell>
+                          <TableCell className="text-right font-semibold tabular-nums">
+                            {formatCurrency(row.earnings_pkr)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

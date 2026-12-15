@@ -673,6 +673,10 @@ export type Database = {
         Args: { p_category: string; p_target_date: string; p_venue_id: string }
         Returns: Json
       }
+      get_venue_analytics: {
+        Args: { p_end_ts: string; p_start_ts: string; p_venue_id: string }
+        Returns: Json
+      }
       hold_resource_time: {
         Args: {
           p_end_time: string
