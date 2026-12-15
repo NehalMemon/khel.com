@@ -23,6 +23,7 @@ import {
   fetchOwnedVenues,
   fetchOwnerSlots,
   fetchUpcomingBookingsForVenue,
+  fetchVenueAnalytics,
   fetchVenueBookings,
   fetchVenueExtras,
   inviteTeamMember,
@@ -317,5 +318,22 @@ export function useUpcomingVenueBookings(venueId: string | null) {
     queryKey: ["partner", "upcoming-bookings", venueId],
     queryFn: () => fetchUpcomingBookingsForVenue(venueId!),
     enabled: Boolean(venueId),
+  })
+}
+
+export function useVenueAnalytics(params: {
+  venueId: string | null
+  startTs: string
+  endTs: string
+}) {
+  return useQuery({
+    queryKey: ["partner", "analytics", params.venueId, params.startTs, params.endTs],
+    queryFn: () =>
+      fetchVenueAnalytics({
+        venueId: params.venueId!,
+        startTs: params.startTs,
+        endTs: params.endTs,
+      }),
+    enabled: Boolean(params.venueId && params.startTs && params.endTs),
   })
 }

@@ -369,6 +369,67 @@ export async function fetchOwnedBookings(ownerId: string): Promise<PartnerBookin
   return (data ?? []) as PartnerBookingRow[]
 }
 
+export type VenueAnalyticsSummary = {
+  total_earnings_pkr: number
+  extras_earnings_pkr: number
+  total_bookings: number
+  cancelled_bookings: number
+  avg_booking_value_pkr: number
+  active_units_count: number
+  maintenance_units_count: number
+}
+
+export type VenueAnalyticsDailyPoint = {
+  date: string
+  earnings_pkr: number
+  bookings_count: number
+}
+
+export type VenueAnalyticsHourPoint = {
+  hour: number
+  bookings_count: number
+  earnings_pkr: number
+}
+
+export type VenueAnalyticsCategoryPoint = {
+  category: string
+  bookings_count: number
+  earnings_pkr: number
+}
+
+export type VenueAnalyticsTopResource = {
+  resource_id: string
+  name: string
+  category: string
+  is_zone: boolean
+  bookings_count: number
+  booked_hours: number
+  earnings_pkr: number
+}
+
+export type VenueAnalyticsResponse = {
+  summary: VenueAnalyticsSummary
+  daily_trend: VenueAnalyticsDailyPoint[]
+  peak_hours: VenueAnalyticsHourPoint[]
+  category_breakdown: VenueAnalyticsCategoryPoint[]
+  top_resources: VenueAnalyticsTopResource[]
+}
+
+export async function fetchVenueAnalytics(params: {
+  venueId: string
+  startTs: string
+  endTs: string
+}): Promise<VenueAnalyticsResponse> {
+  requireConfigured()
+  const { data, error } = await getSupabaseBrowserClient().rpc("get_venue_analytics", {
+    p_venue_id: params.venueId,
+    p_start_ts: params.startTs,
+    p_end_ts: params.endTs,
+  })
+  handleError(error)
+  return data as unknown as VenueAnalyticsResponse
+}
+
 /**
  * Bookings for one venue on one date, for the timeline POS grid. Kept as its
  * own query so the walk-in view refreshes on its own cadence instead of

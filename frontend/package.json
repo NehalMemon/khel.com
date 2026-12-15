@@ -13,17 +13,21 @@
     "gen:types": "node -e \"const { execSync } = require('child_process'), fs = require('fs'); fs.writeFileSync('src/types/database.types.ts', execSync('supabase gen types typescript --local', { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['inherit', 'pipe', 'inherit'] }), 'utf8');\""
   },
   "dependencies": {
+    "@radix-ui/react-popover": "^1.3.4",
     "@sfpy/checkout-components": "^1.0.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.117.2",
     "@tanstack/react-query": "^5.103.2",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.4.0",
+    "date-fns": "^4.4.0",
     "lucide-react": "^1.48.0",
     "next": "16.3.6",
     "radix-ui": "^1.6.7",
     "react": "19.2.8",
+    "react-day-picker": "^10.0.3",
     "react-dom": "19.2.8",
+    "recharts": "^3.11.3",
     "shadcn": "^4.21.0",
     "tw-animate-css": "^1.4.0"
   },
