@@ -15,11 +15,13 @@ export type VenueApplicationValues = Pick<
   | "description"
   | "venue_address"
   | "city"
+  | "latitude"
+  | "longitude"
   | "verification_images"
 >
 
 const applicationFields =
-  "id, applicant_name, email, phone, business_whatsapp, cnic, venue_name, primary_category, description, venue_address, city, verification_images, status, admin_notes, created_at, updated_at"
+  "id, applicant_name, email, phone, business_whatsapp, cnic, venue_name, primary_category, description, venue_address, city, latitude, longitude, verification_images, status, admin_notes, rejection_reason, created_at, updated_at"
 
 const VERIFICATION_IMAGE_FOLDER = "venue-verification"
 

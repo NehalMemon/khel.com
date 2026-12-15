@@ -230,6 +230,90 @@ export type Database = {
           },
         ]
       }
+      platform_admin_roles: {
+        Row: {
+          created_at: string
+          id: string
+          is_system_preset: boolean
+          name: string
+          permissions: Json
+          slug: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name: string
+          permissions?: Json
+          slug: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name?: string
+          permissions?: Json
+          slug?: string
+        }
+        Relationships: []
+      }
+      platform_admins: {
+        Row: {
+          assigned_by: string | null
+          created_at: string
+          id: string
+          is_active: boolean
+          role_id: string
+          user_id: string
+        }
+        Insert: {
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          role_id: string
+          user_id: string
+        }
+        Update: {
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          role_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      platform_audit_logs: {
+        Row: {
+          action: string
+          actor_id: string | null
+          created_at: string
+          id: string
+          metadata: Json
+          target_id: string | null
+          target_type: string
+        }
+        Insert: {
+          action: string
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          metadata?: Json
+          target_id?: string | null
+          target_type: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          metadata?: Json
+          target_id?: string | null
+          target_type?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
@@ -406,8 +490,11 @@ export type Database = {
           description: string | null
           email: string
           id: string
+          latitude: number | null
+          longitude: number | null
           phone: string
           primary_category: string | null
+          rejection_reason: string | null
           status: Database["public"]["Enums"]["application_status"]
           updated_at: string
           venue_address: string
@@ -424,8 +511,11 @@ export type Database = {
           description?: string | null
           email: string
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           phone: string
           primary_category?: string | null
+          rejection_reason?: string | null
           status?: Database["public"]["Enums"]["application_status"]
           updated_at?: string
           venue_address: string
@@ -442,8 +532,11 @@ export type Database = {
           description?: string | null
           email?: string
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           phone?: string
           primary_category?: string | null
+          rejection_reason?: string | null
           status?: Database["public"]["Enums"]["application_status"]
           updated_at?: string
           venue_address?: string
@@ -683,6 +776,8 @@ export type Database = {
           created_at: string
           description: string | null
           id: string
+          latitude: number | null
+          longitude: number | null
           max_advance_booking_days: number | null
           name: string
           operating_hours: Json | null
@@ -706,6 +801,8 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           max_advance_booking_days?: number | null
           name: string
           operating_hours?: Json | null
@@ -729,6 +826,8 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           max_advance_booking_days?: number | null
           name?: string
           operating_hours?: Json | null
@@ -753,6 +852,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      approve_venue_application: {
+        Args: { p_application_id: string; p_notes?: string }
+        Returns: string
+      }
       calculate_resource_hourly_rate: {
         Args: { p_resource_id: string }
         Returns: number
@@ -769,6 +872,10 @@ export type Database = {
         Args: { p_category: string; p_target_date: string; p_venue_id: string }
         Returns: Json
       }
+      get_my_platform_admin_context: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       get_my_venue_permissions: {
         Args: { p_venue_id: string }
         Returns: Json
@@ -776,6 +883,10 @@ export type Database = {
       get_venue_analytics: {
         Args: { p_end_ts: string; p_start_ts: string; p_venue_id: string }
         Returns: Json
+      }
+      has_platform_permission: {
+        Args: { p_permission: string }
+        Returns: boolean
       }
       has_venue_permission: {
         Args: { p_permission: string; p_venue_id: string }
@@ -798,6 +909,10 @@ export type Database = {
         }[]
       }
       is_admin: { Args: never; Returns: boolean }
+      reject_venue_application: {
+        Args: { p_application_id: string; p_reason: string }
+        Returns: undefined
+      }
       release_expired_holds: { Args: never; Returns: undefined }
       search_venues_nearby: {
         Args: { p_lat: number; p_lon: number; p_radius_km: number }
