@@ -11,30 +11,39 @@ import type {
   WeeklyOperatingHours,
 } from "@/lib/database.types"
 import {
+  addVenueMemberByEmail,
   cancelBookingByVenue,
   createResource,
   createSlots,
   createVenue,
   createWalkInBooking,
   deleteResource,
+  deleteVenueCustomRole,
   deleteVenueExtra,
+  fetchMyVenuePermissions,
   fetchOwnedBookings,
   fetchOwnedTeamMembers,
   fetchOwnedVenues,
   fetchOwnerSlots,
   fetchUpcomingBookingsForVenue,
   fetchVenueAnalytics,
+  fetchVenueAuditLogs,
   fetchVenueBookings,
   fetchVenueExtras,
+  fetchVenueMembers,
+  fetchVenueRoles,
   inviteTeamMember,
   markBookingCompleted,
   markBookingNoShow,
   publishVenue,
+  removeVenueMember,
+  saveVenueCustomRole,
   saveVenueExtra,
   setOwnerSlotStatus,
   submitVenueForReview,
   updateResource,
   updateVenue,
+  updateVenueMember,
   updateVenueOperatingHours,
   uploadImageToCloudinary,
   type OwnerSlotStatus,
@@ -43,6 +52,7 @@ import {
   type PartnerVenueValues,
   type WalkInBookingValues,
 } from "@/lib/queries/partner"
+import type { PartnerPermission } from "@/lib/partner-permissions"
 import { updateProfile } from "@/lib/queries/profile"
 
 /* -------------------------------- queries -------------------------------- */
@@ -335,5 +345,102 @@ export function useVenueAnalytics(params: {
         endTs: params.endTs,
       }),
     enabled: Boolean(params.venueId && params.startTs && params.endTs),
+  })
+}
+
+export function useMyVenuePermissions(venueId: string | null) {
+  return useQuery({
+    queryKey: ["partner", "my-permissions", venueId],
+    queryFn: () => fetchMyVenuePermissions(venueId!),
+    enabled: Boolean(venueId),
+  })
+}
+
+export function useVenueRoles(venueId: string | null) {
+  return useQuery({
+    queryKey: ["partner", "roles", venueId],
+    queryFn: () => fetchVenueRoles(venueId!),
+    enabled: Boolean(venueId),
+  })
+}
+
+export function useSaveVenueCustomRoleMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: {
+      id?: string
+      venueId: string
+      name: string
+      permissions: PartnerPermission[]
+    }) => saveVenueCustomRole(params),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner", "roles"] })
+      void queryClient.invalidateQueries({ queryKey: ["partner", "my-permissions"] })
+    },
+  })
+}
+
+export function useDeleteVenueCustomRoleMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (roleId: string) => deleteVenueCustomRole(roleId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner", "roles"] })
+    },
+  })
+}
+
+export function useVenueMembers(venueId: string | null) {
+  return useQuery({
+    queryKey: ["partner", "members", venueId],
+    queryFn: () => fetchVenueMembers(venueId!),
+    enabled: Boolean(venueId),
+  })
+}
+
+export function useAddVenueMemberMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: {
+      venueId: string
+      email: string
+      roleId: string
+      invitedBy: string
+    }) => addVenueMemberByEmail(params),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner", "members"] })
+      void queryClient.invalidateQueries({ queryKey: ["partner", "audit-logs"] })
+    },
+  })
+}
+
+export function useUpdateVenueMemberMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: { memberId: string; roleId?: string; isActive?: boolean }) =>
+      updateVenueMember(params),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner", "members"] })
+      void queryClient.invalidateQueries({ queryKey: ["partner", "audit-logs"] })
+    },
+  })
+}
+
+export function useRemoveVenueMemberMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (memberId: string) => removeVenueMember(memberId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["partner", "members"] })
+      void queryClient.invalidateQueries({ queryKey: ["partner", "audit-logs"] })
+    },
+  })
+}
+
+export function useVenueAuditLogs(venueId: string | null) {
+  return useQuery({
+    queryKey: ["partner", "audit-logs", venueId],
+    queryFn: () => fetchVenueAuditLogs({ venueId: venueId! }),
+    enabled: Boolean(venueId),
   })
 }

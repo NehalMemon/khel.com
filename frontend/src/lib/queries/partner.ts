@@ -19,6 +19,7 @@ import {
   type WeeklyOperatingHours,
 } from "@/lib/database.types"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
+import type { PartnerPermission } from "@/lib/partner-permissions"
 import {
   getErrorMessage,
   readVenueImages,
@@ -428,6 +429,282 @@ export async function fetchVenueAnalytics(params: {
   })
   handleError(error)
   return data as unknown as VenueAnalyticsResponse
+}
+
+/* -------------------------------------------------------------------------- */
+/* RAM RBAC & Audit Logs                                                       */
+/* -------------------------------------------------------------------------- */
+
+export type MyVenuePermissions = {
+  is_owner: boolean
+  role_name: string
+  permissions: PartnerPermission[]
+}
+
+export async function fetchMyVenuePermissions(venueId: string): Promise<MyVenuePermissions> {
+  requireConfigured()
+  const { data, error } = await getSupabaseBrowserClient().rpc("get_my_venue_permissions", {
+    p_venue_id: venueId,
+  })
+  handleError(error)
+  const raw = (data ?? {}) as {
+    is_owner?: boolean
+    role_name?: string
+    permissions?: string[]
+  }
+  return {
+    is_owner: Boolean(raw.is_owner),
+    role_name: raw.role_name ?? "Guest",
+    permissions: Array.isArray(raw.permissions) ? (raw.permissions as PartnerPermission[]) : [],
+  }
+}
+
+export type VenueRoleRow = {
+  id: string
+  venue_id: string | null
+  name: string
+  slug: string
+  is_system_preset: boolean
+  permissions: PartnerPermission[]
+  created_at: string
+}
+
+export async function fetchVenueRoles(venueId: string): Promise<VenueRoleRow[]> {
+  if (!isSupabaseConfigured()) return []
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("venue_roles")
+    .select("id, venue_id, name, slug, is_system_preset, permissions, created_at")
+    .or(`venue_id.is.null,venue_id.eq.${venueId}`)
+    .order("is_system_preset", { ascending: false })
+    .order("name", { ascending: true })
+  handleError(error)
+  return (data ?? []).map((row) => ({
+    ...row,
+    permissions: Array.isArray(row.permissions) ? (row.permissions as PartnerPermission[]) : [],
+  }))
+}
+
+export async function saveVenueCustomRole(params: {
+  id?: string
+  venueId: string
+  name: string
+  permissions: PartnerPermission[]
+}): Promise<VenueRoleRow> {
+  requireConfigured()
+  const slug = params.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)+/g, "")
+
+  if (params.id) {
+    const { data, error } = await getSupabaseBrowserClient()
+      .from("venue_roles")
+      .update({
+        name: params.name.trim(),
+        slug: slug || "custom-role",
+        permissions: params.permissions,
+      })
+      .eq("id", params.id)
+      .select("id, venue_id, name, slug, is_system_preset, permissions, created_at")
+      .single()
+    handleError(error)
+    return {
+      ...data!,
+      permissions: Array.isArray(data?.permissions)
+        ? (data.permissions as PartnerPermission[])
+        : [],
+    }
+  }
+
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("venue_roles")
+    .insert({
+      venue_id: params.venueId,
+      name: params.name.trim(),
+      slug: slug || `custom-${Date.now()}`,
+      is_system_preset: false,
+      permissions: params.permissions,
+    })
+    .select("id, venue_id, name, slug, is_system_preset, permissions, created_at")
+    .single()
+  handleError(error)
+  return {
+    ...data!,
+    permissions: Array.isArray(data?.permissions)
+      ? (data.permissions as PartnerPermission[])
+      : [],
+  }
+}
+
+export async function deleteVenueCustomRole(roleId: string): Promise<void> {
+  requireConfigured()
+  const { error } = await getSupabaseBrowserClient()
+    .from("venue_roles")
+    .delete()
+    .eq("id", roleId)
+  handleError(error)
+}
+
+export type VenueMemberWithDetails = {
+  id: string
+  venue_id: string
+  user_id: string
+  role_id: string
+  is_active: boolean
+  created_at: string
+  role_name: string
+  is_system_preset: boolean
+  user_name: string | null
+  user_email: string | null
+  user_avatar: string | null
+}
+
+export async function fetchVenueMembers(venueId: string): Promise<VenueMemberWithDetails[]> {
+  if (!isSupabaseConfigured()) return []
+  const supabase = getSupabaseBrowserClient()
+  const { data: members, error } = await supabase
+    .from("venue_members")
+    .select("id, venue_id, user_id, role_id, is_active, created_at")
+    .eq("venue_id", venueId)
+    .order("created_at", { ascending: true })
+  handleError(error)
+  if (!members || members.length === 0) return []
+
+  const userIds = Array.from(new Set(members.map((m) => m.user_id)))
+  const roleIds = Array.from(new Set(members.map((m) => m.role_id)))
+
+  const [{ data: profiles }, { data: roles }] = await Promise.all([
+    supabase.from("profiles").select("id, name, email, avatar_url").in("id", userIds),
+    supabase.from("venue_roles").select("id, name, is_system_preset").in("id", roleIds),
+  ])
+
+  const profileMap = new Map((profiles ?? []).map((p) => [p.id, p]))
+  const roleMap = new Map((roles ?? []).map((r) => [r.id, r]))
+
+  return members.map((m) => {
+    const prof = profileMap.get(m.user_id)
+    const role = roleMap.get(m.role_id)
+    return {
+      ...m,
+      role_name: role?.name ?? "Staff",
+      is_system_preset: role?.is_system_preset ?? false,
+      user_name: prof?.name ?? null,
+      user_email: prof?.email ?? null,
+      user_avatar: prof?.avatar_url ?? null,
+    }
+  })
+}
+
+export async function addVenueMemberByEmail(params: {
+  venueId: string
+  email: string
+  roleId: string
+  invitedBy: string
+}): Promise<void> {
+  requireConfigured()
+  const supabase = getSupabaseBrowserClient()
+  const { data: profile, error: profErr } = await supabase
+    .from("profiles")
+    .select("id")
+    .ilike("email", params.email.trim())
+    .maybeSingle()
+  handleError(profErr)
+
+  if (!profile) {
+    throw new Error("No Khel.com user found with that email address.")
+  }
+
+  const { error } = await supabase.from("venue_members").insert({
+    venue_id: params.venueId,
+    user_id: profile.id,
+    role_id: params.roleId,
+    invited_by: params.invitedBy,
+    is_active: true,
+  })
+  handleError(error)
+}
+
+export async function updateVenueMember(params: {
+  memberId: string
+  roleId?: string
+  isActive?: boolean
+}): Promise<void> {
+  requireConfigured()
+  const patch: { role_id?: string; is_active?: boolean } = {}
+  if (params.roleId !== undefined) patch.role_id = params.roleId
+  if (params.isActive !== undefined) patch.is_active = params.isActive
+
+  const { error } = await getSupabaseBrowserClient()
+    .from("venue_members")
+    .update(patch)
+    .eq("id", params.memberId)
+  handleError(error)
+}
+
+export async function removeVenueMember(memberId: string): Promise<void> {
+  requireConfigured()
+  const { error } = await getSupabaseBrowserClient()
+    .from("venue_members")
+    .delete()
+    .eq("id", memberId)
+  handleError(error)
+}
+
+export type VenueAuditLogEntry = {
+  id: string
+  venue_id: string
+  actor_id: string | null
+  actor_name: string | null
+  actor_email: string | null
+  action: string
+  entity_type: string
+  entity_id: string | null
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
+export async function fetchVenueAuditLogs(params: {
+  venueId: string
+  limit?: number
+}): Promise<VenueAuditLogEntry[]> {
+  if (!isSupabaseConfigured()) return []
+  const supabase = getSupabaseBrowserClient()
+  const { data: logs, error } = await supabase
+    .from("venue_audit_logs")
+    .select("id, venue_id, actor_id, action, entity_type, entity_id, metadata, created_at")
+    .eq("venue_id", params.venueId)
+    .order("created_at", { ascending: false })
+    .limit(params.limit ?? 100)
+  handleError(error)
+  if (!logs || logs.length === 0) return []
+
+  const actorIds = Array.from(
+    new Set(logs.map((l) => l.actor_id).filter((id): id is string => Boolean(id))),
+  )
+  const profileMap = new Map<string, { name: string | null; email: string | null }>()
+  if (actorIds.length > 0) {
+    const { data: profiles } = await supabase
+      .from("profiles")
+      .select("id, name, email")
+      .in("id", actorIds)
+    for (const p of profiles ?? []) {
+      profileMap.set(p.id, { name: p.name, email: p.email })
+    }
+  }
+
+  return logs.map((log) => {
+    const actor = log.actor_id ? profileMap.get(log.actor_id) : undefined
+    return {
+      ...log,
+      actor_name: actor?.name ?? null,
+      actor_email: actor?.email ?? null,
+      metadata:
+        log.metadata && typeof log.metadata === "object" && !Array.isArray(log.metadata)
+          ? (log.metadata as Record<string, unknown>)
+          : {},
+    }
+  })
 }
 
 /**
