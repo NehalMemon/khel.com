@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Notice } from "@/components/app/notice"
+import { VenueMapPicker } from "@/components/partner/venue-map-picker"
 import { useSubmitVenueApplicationMutation } from "@/hooks/use-applications"
 import { uploadApplicationVerificationImage } from "@/lib/queries/applications"
 import {
@@ -50,6 +51,8 @@ type WizardFormState = {
   description: string
   city: string
   venueAddress: string
+  latitude: number | null
+  longitude: number | null
   verificationImages: string[]
 }
 
@@ -84,6 +87,8 @@ const INITIAL_STATE: WizardFormState = {
   description: "",
   city: "",
   venueAddress: "",
+  latitude: 24.8607,
+  longitude: 67.0011,
   verificationImages: [],
 }
 
@@ -181,6 +186,8 @@ function loadSavedDraft(): WizardFormState | null {
       description: typeof parsed.description === "string" ? parsed.description : "",
       city: typeof parsed.city === "string" ? parsed.city : "",
       venueAddress: typeof parsed.venueAddress === "string" ? parsed.venueAddress : "",
+      latitude: typeof parsed.latitude === "number" ? parsed.latitude : 24.8607,
+      longitude: typeof parsed.longitude === "number" ? parsed.longitude : 67.0011,
       verificationImages: Array.isArray(parsed.verificationImages)
         ? parsed.verificationImages.filter((u): u is string => typeof u === "string" && u.length > 0)
         : [],
@@ -364,6 +371,8 @@ export function VenueApplicationForm() {
         description: form.description.trim(),
         city: form.city.trim(),
         venue_address: form.venueAddress.trim(),
+        latitude: form.latitude,
+        longitude: form.longitude,
         verification_images: form.verificationImages,
       })
       try {
@@ -709,6 +718,17 @@ export function VenueApplicationForm() {
                 {fieldErrors.venueAddress}
               </p>
             ) : null}
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Exact Map Pin</Label>
+            <VenueMapPicker
+              latitude={form.latitude}
+              longitude={form.longitude}
+              onChange={({ latitude, longitude }) =>
+                setForm((current) => ({ ...current, latitude, longitude }))
+              }
+            />
           </div>
 
           <div

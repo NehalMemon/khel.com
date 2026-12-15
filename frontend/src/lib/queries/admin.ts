@@ -349,3 +349,224 @@ export async function approveVenueApplication(
 }
 
 export type DatabaseSchema = Database
+
+/* -------------------------------------------------------------------------- */
+/* Platform Admin RAM & Approval Flow                                         */
+/* -------------------------------------------------------------------------- */
+
+export type PlatformPermission =
+  | "review_applications"
+  | "manage_venues"
+  | "manage_platform_admins"
+  | "view_platform_logs"
+
+export type PlatformAdminContext = {
+  is_admin: boolean
+  role_name: string
+  permissions: PlatformPermission[]
+}
+
+export async function fetchMyPlatformAdminContext(): Promise<PlatformAdminContext> {
+  if (!isSupabaseConfigured()) {
+    return { is_admin: false, role_name: "Guest", permissions: [] }
+  }
+  const { data, error } = await getSupabaseBrowserClient().rpc(
+    "get_my_platform_admin_context",
+  )
+  handleError(error)
+  const raw = (data ?? {}) as {
+    is_admin?: boolean
+    role_name?: string
+    permissions?: string[]
+  }
+  return {
+    is_admin: Boolean(raw.is_admin),
+    role_name: raw.role_name ?? "Guest",
+    permissions: Array.isArray(raw.permissions)
+      ? (raw.permissions as PlatformPermission[])
+      : [],
+  }
+}
+
+export async function fetchPlatformApplications(): Promise<VenueApplicationRow[]> {
+  if (!isSupabaseConfigured()) return []
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("venue_applications")
+    .select(
+      "id, applicant_name, email, phone, business_whatsapp, cnic, venue_name, primary_category, description, venue_address, city, latitude, longitude, verification_images, status, admin_notes, rejection_reason, created_at, updated_at",
+    )
+    .order("created_at", { ascending: false })
+  handleError(error)
+  return (data ?? []) as VenueApplicationRow[]
+}
+
+export async function fetchMyLatestApplication(
+  email: string,
+): Promise<VenueApplicationRow | null> {
+  if (!isSupabaseConfigured() || !email.trim()) return null
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("venue_applications")
+    .select(
+      "id, applicant_name, email, phone, business_whatsapp, cnic, venue_name, primary_category, description, venue_address, city, latitude, longitude, verification_images, status, admin_notes, rejection_reason, created_at, updated_at",
+    )
+    .ilike("email", email.trim())
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  handleError(error)
+  return (data ?? null) as VenueApplicationRow | null
+}
+
+export async function rejectVenueApplication(
+  applicationId: string,
+  reason: string,
+): Promise<void> {
+  requireConfigured()
+  const { error } = await getSupabaseBrowserClient().rpc(
+    "reject_venue_application",
+    {
+      p_application_id: applicationId,
+      p_reason: reason.trim(),
+    },
+  )
+  handleError(error)
+}
+
+export async function approveVenueApplicationRpc(
+  applicationId: string,
+  notes?: string,
+): Promise<string> {
+  requireConfigured()
+  const { data, error } = await getSupabaseBrowserClient().rpc(
+    "approve_venue_application",
+    {
+      p_application_id: applicationId,
+      p_notes: notes?.trim() || undefined,
+    },
+  )
+  handleError(error)
+  return String(data)
+}
+
+export type PlatformAdminRoleRow = {
+  id: string
+  name: string
+  slug: string
+  is_system_preset: boolean
+  permissions: PlatformPermission[]
+  created_at: string
+}
+
+export async function fetchPlatformAdminRoles(): Promise<PlatformAdminRoleRow[]> {
+  if (!isSupabaseConfigured()) return []
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("platform_admin_roles")
+    .select("id, name, slug, is_system_preset, permissions, created_at")
+    .order("is_system_preset", { ascending: false })
+    .order("name", { ascending: true })
+  handleError(error)
+  return (data ?? []).map((r) => ({
+    ...r,
+    permissions: Array.isArray(r.permissions)
+      ? (r.permissions as PlatformPermission[])
+      : [],
+  }))
+}
+
+export type PlatformAdminWithDetails = {
+  id: string
+  user_id: string
+  role_id: string
+  is_active: boolean
+  created_at: string
+  role_name: string
+  user_name: string | null
+  user_email: string | null
+}
+
+export async function fetchPlatformAdmins(): Promise<PlatformAdminWithDetails[]> {
+  if (!isSupabaseConfigured()) return []
+  const supabase = getSupabaseBrowserClient()
+  const { data: admins, error } = await supabase
+    .from("platform_admins")
+    .select("id, user_id, role_id, is_active, created_at")
+    .order("created_at", { ascending: true })
+  handleError(error)
+  if (!admins || admins.length === 0) return []
+
+  const userIds = Array.from(new Set(admins.map((a) => a.user_id)))
+  const roleIds = Array.from(new Set(admins.map((a) => a.role_id)))
+
+  const [{ data: profiles }, { data: roles }] = await Promise.all([
+    supabase.from("profiles").select("id, name, email").in("id", userIds),
+    supabase.from("platform_admin_roles").select("id, name").in("id", roleIds),
+  ])
+
+  const profileMap = new Map((profiles ?? []).map((p) => [p.id, p]))
+  const roleMap = new Map((roles ?? []).map((r) => [r.id, r]))
+
+  return admins.map((a) => {
+    const prof = profileMap.get(a.user_id)
+    const role = roleMap.get(a.role_id)
+    return {
+      ...a,
+      role_name: role?.name ?? "Admin",
+      user_name: prof?.name ?? null,
+      user_email: prof?.email ?? null,
+    }
+  })
+}
+
+export async function addPlatformAdminByEmail(params: {
+  email: string
+  roleId: string
+  assignedBy: string
+}): Promise<void> {
+  requireConfigured()
+  const supabase = getSupabaseBrowserClient()
+  const { data: profile, error: profErr } = await supabase
+    .from("profiles")
+    .select("id")
+    .ilike("email", params.email.trim())
+    .maybeSingle()
+  handleError(profErr)
+  if (!profile) throw new Error("No Khel.com user found with that email.")
+
+  const { error } = await supabase.from("platform_admins").insert({
+    user_id: profile.id,
+    role_id: params.roleId,
+    assigned_by: params.assignedBy,
+    is_active: true,
+  })
+  handleError(error)
+}
+
+export async function removePlatformAdmin(adminId: string): Promise<void> {
+  requireConfigured()
+  const { error } = await getSupabaseBrowserClient()
+    .from("platform_admins")
+    .delete()
+    .eq("id", adminId)
+  handleError(error)
+}
+
+export type PlatformAuditLogRow = {
+  id: string
+  actor_id: string | null
+  action: string
+  target_type: string
+  target_id: string | null
+  metadata: unknown
+  created_at: string
+}
+
+export async function fetchPlatformAuditLogs(): Promise<PlatformAuditLogRow[]> {
+  if (!isSupabaseConfigured()) return []
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("platform_audit_logs")
+    .select("id, actor_id, action, target_type, target_id, metadata, created_at")
+    .order("created_at", { ascending: false })
+    .limit(100)
+  handleError(error)
+  return (data ?? []) as PlatformAuditLogRow[]
+}
