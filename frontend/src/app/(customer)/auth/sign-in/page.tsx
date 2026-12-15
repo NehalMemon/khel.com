@@ -30,7 +30,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       footer={
         <>
           New here? Create a customer account in seconds. Own a venue?{" "}
-          <Link href="/partner/apply" className="font-semibold text-primary hover:underline">
+          <Link href="/partner" className="font-semibold text-primary hover:underline">
             Partner with us
           </Link>
           .

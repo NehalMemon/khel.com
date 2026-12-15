@@ -44,7 +44,7 @@ export default async function SignInPage({
       footer={
         <>
           New partner?{" "}
-          <Link href="/partner/apply" className="font-semibold text-primary hover:underline">
+          <Link href="/partner" className="font-semibold text-primary hover:underline">
             Partner with us
           </Link>{" "}
           to submit a venue application.
