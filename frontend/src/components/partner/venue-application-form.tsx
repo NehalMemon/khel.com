@@ -35,7 +35,6 @@ import { uploadApplicationVerificationImage } from "@/lib/queries/applications"
 import {
   cn,
   getErrorMessage,
-  normalizePhone,
 } from "@/lib/utils"
 
 type WizardStep = 1 | 2 | 3
@@ -45,7 +44,7 @@ type WizardFormState = {
   applicantName: string
   email: string
   phone: string
-  cnic: string
+  businessWhatsapp: string
   venueName: string
   primaryCategory: string
   description: string
@@ -58,7 +57,7 @@ type FieldKey =
   | "applicantName"
   | "email"
   | "phone"
-  | "cnic"
+  | "businessWhatsapp"
   | "venueName"
   | "primaryCategory"
   | "description"
@@ -79,7 +78,7 @@ const INITIAL_STATE: WizardFormState = {
   applicantName: "",
   email: "",
   phone: "",
-  cnic: "",
+  businessWhatsapp: "",
   venueName: "",
   primaryCategory: "",
   description: "",
@@ -89,7 +88,7 @@ const INITIAL_STATE: WizardFormState = {
 }
 
 const STEPS: ReadonlyArray<{ step: WizardStep; title: string; subtitle: string; icon: typeof User }> = [
-  { step: 1, title: "Owner Identity", subtitle: "Contact & CNIC", icon: User },
+  { step: 1, title: "Business Contact", subtitle: "Official venue details", icon: User },
   { step: 2, title: "Venue Overview", subtitle: "Sport & summary", icon: Building2 },
   { step: 3, title: "Location & Proof", subtitle: "Address & photos", icon: MapPin },
 ]
@@ -124,30 +123,16 @@ const PAKISTAN_CITIES = [
 ] as const
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const CNIC_PATTERN = /^\d{5}-\d{7}-\d$/
-
-function formatCnicInput(raw: string): string {
-  const digits = raw.replace(/\D/g, "").slice(0, 13)
-  if (digits.length <= 5) return digits
-  if (digits.length <= 12) return `${digits.slice(0, 5)}-${digits.slice(5)}`
-  return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`
-}
 
 function validateStageFields(stage: WizardStep, state: WizardFormState): FieldErrors {
   const errors: FieldErrors = {}
 
   if (stage === 1) {
-    if (state.applicantName.trim().length < 3) {
-      errors.applicantName = "Enter your full name (at least 3 characters)."
-    }
     if (!EMAIL_PATTERN.test(state.email.trim())) {
-      errors.email = "Enter a valid email address."
+      errors.email = "Enter a valid official business email address."
     }
-    if (!normalizePhone(state.phone)) {
-      errors.phone = "Enter a valid Pakistani mobile number (e.g. 0300-1234567 or +923001234567)."
-    }
-    if (!CNIC_PATTERN.test(state.cnic.trim())) {
-      errors.cnic = "Enter a valid 13-digit CNIC (XXXXX-XXXXXXX-X)."
+    if (state.phone.trim().replace(/\D/g, "").length < 7) {
+      errors.phone = "Enter a valid official business phone (e.g. 021-3456789 or 0300-1234567)."
     }
     return errors
   }
@@ -190,7 +175,7 @@ function loadSavedDraft(): WizardFormState | null {
       applicantName: typeof parsed.applicantName === "string" ? parsed.applicantName : "",
       email: typeof parsed.email === "string" ? parsed.email : "",
       phone: typeof parsed.phone === "string" ? parsed.phone : "",
-      cnic: typeof parsed.cnic === "string" ? formatCnicInput(parsed.cnic) : "",
+      businessWhatsapp: typeof parsed.businessWhatsapp === "string" ? parsed.businessWhatsapp : "",
       venueName: typeof parsed.venueName === "string" ? parsed.venueName : "",
       primaryCategory: typeof parsed.primaryCategory === "string" ? parsed.primaryCategory : "",
       description: typeof parsed.description === "string" ? parsed.description : "",
@@ -365,21 +350,15 @@ export function VenueApplicationForm() {
       }
     }
 
-    const normalizedPhone = normalizePhone(form.phone)
-    if (!normalizedPhone) {
-      setFieldErrors({ phone: "Enter a valid Pakistani mobile number." })
-      setForm((current) => ({ ...current, step: 1 }))
-      return
-    }
-
     submittingRef.current = true
     try {
       const submittedName = form.venueName.trim()
       await mutation.mutateAsync({
-        applicant_name: form.applicantName.trim(),
+        applicant_name: form.applicantName.trim() || submittedName,
         email: form.email.trim(),
-        phone: normalizedPhone,
-        cnic: form.cnic.trim(),
+        phone: form.phone.trim(),
+        business_whatsapp: form.businessWhatsapp.trim() || null,
+        cnic: null,
         venue_name: submittedName,
         primary_category: form.primaryCategory.trim(),
         description: form.description.trim(),
@@ -505,32 +484,24 @@ export function VenueApplicationForm() {
       {form.step === 1 ? (
         <div className="grid gap-4">
           <div className="grid gap-2">
-            <Label htmlFor="applicantName">Full name</Label>
+            <Label htmlFor="applicantName">Business / Brand Contact Name (optional)</Label>
             <Input
               id="applicantName"
-              autoComplete="name"
-              placeholder="e.g. Ahmed Khan"
+              autoComplete="organization"
+              placeholder="e.g. Front Desk / Booking Manager"
               value={form.applicantName}
               onChange={(event) => updateField("applicantName", event.target.value)}
-              onBlur={() => validateSingleField(1, "applicantName", form)}
-              aria-invalid={Boolean(fieldErrors.applicantName)}
-              aria-describedby={fieldErrors.applicantName ? "applicantName-error" : undefined}
               className="h-11"
             />
-            {fieldErrors.applicantName ? (
-              <p id="applicantName-error" className="text-xs text-destructive">
-                {fieldErrors.applicantName}
-              </p>
-            ) : null}
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="email">Email address</Label>
+            <Label htmlFor="email">Official Business Email</Label>
             <Input
               id="email"
               type="email"
               autoComplete="email"
-              placeholder="owner@yourvenue.pk"
+              placeholder="bookings@yourvenue.pk"
               value={form.email}
               onChange={(event) => updateField("email", event.target.value)}
               onBlur={() => validateSingleField(1, "email", form)}
@@ -547,13 +518,13 @@ export function VenueApplicationForm() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
-              <Label htmlFor="phone">Mobile number</Label>
+              <Label htmlFor="phone">Official Business Phone</Label>
               <Input
                 id="phone"
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel"
-                placeholder="0300-1234567"
+                placeholder="021-3456789 or 0300-1234567"
                 value={form.phone}
                 onChange={(event) => updateField("phone", event.target.value)}
                 onBlur={() => validateSingleField(1, "phone", form)}
@@ -569,27 +540,16 @@ export function VenueApplicationForm() {
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="cnic">CNIC number</Label>
+              <Label htmlFor="businessWhatsapp">Business WhatsApp (optional)</Label>
               <Input
-                id="cnic"
-                inputMode="numeric"
-                placeholder="42101-1234567-1"
-                value={form.cnic}
-                onChange={(event) => updateField("cnic", formatCnicInput(event.target.value))}
-                onBlur={() => validateSingleField(1, "cnic", form)}
-                aria-invalid={Boolean(fieldErrors.cnic)}
-                aria-describedby={fieldErrors.cnic ? "cnic-error" : "cnic-hint"}
-                className="h-11 font-mono"
+                id="businessWhatsapp"
+                type="tel"
+                inputMode="tel"
+                placeholder="0300-1234567"
+                value={form.businessWhatsapp}
+                onChange={(event) => updateField("businessWhatsapp", event.target.value)}
+                className="h-11"
               />
-              {fieldErrors.cnic ? (
-                <p id="cnic-error" className="text-xs text-destructive">
-                  {fieldErrors.cnic}
-                </p>
-              ) : (
-                <p id="cnic-hint" className="text-xs text-muted-foreground">
-                  13 digits, auto-formatted as XXXXX-XXXXXXX-X.
-                </p>
-              )}
             </div>
           </div>
         </div>

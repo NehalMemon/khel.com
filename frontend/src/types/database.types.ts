@@ -396,6 +396,7 @@ export type Database = {
         Row: {
           admin_notes: string | null
           applicant_name: string
+          business_whatsapp: string | null
           city: string | null
           cnic: string | null
           created_at: string
@@ -413,6 +414,7 @@ export type Database = {
         Insert: {
           admin_notes?: string | null
           applicant_name: string
+          business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
           created_at?: string
@@ -430,6 +432,7 @@ export type Database = {
         Update: {
           admin_notes?: string | null
           applicant_name?: string
+          business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
           created_at?: string
