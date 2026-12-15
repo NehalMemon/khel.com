@@ -2,10 +2,11 @@
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react"
 import { useAuth } from "@/components/auth/auth-provider"
-import { usePartnerVenues } from "@/hooks/use-partner-data"
+import { useMyVenuePermissions, usePartnerVenues } from "@/hooks/use-partner-data"
 import {
   buildEmptyPermissions,
   buildOwnerPermissions,
+  PARTNER_PERMISSIONS,
   type PartnerPermission,
   type PermissionMap,
 } from "@/lib/partner-permissions"
@@ -35,26 +36,53 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
     return venues.find((v) => v.id === selectedVenueId) ?? venues[0]
   }, [venues, selectedVenueId])
 
-  const isOwner = Boolean(user?.id && activeVenue && activeVenue.owner_id === user.id)
-  const roleName = isOwner ? "Owner" : activeVenue ? "Staff" : "Guest"
+  const permsQuery = useMyVenuePermissions(activeVenue?.id ?? null)
+  const isOwnerFallback = Boolean(user?.id && activeVenue && activeVenue.owner_id === user.id)
 
-  const permissions = useMemo<PermissionMap>(
-    () => (isOwner ? buildOwnerPermissions() : buildEmptyPermissions()),
-    [isOwner],
-  )
+  const isOwner = permsQuery.data ? permsQuery.data.is_owner : isOwnerFallback
+  const roleName = permsQuery.data
+    ? permsQuery.data.role_name
+    : isOwnerFallback
+      ? "Owner"
+      : activeVenue
+        ? "Staff"
+        : "Guest"
+
+  const permissions = useMemo<PermissionMap>(() => {
+    if (permsQuery.data) {
+      if (permsQuery.data.is_owner) return buildOwnerPermissions()
+      const map = buildEmptyPermissions()
+      for (const perm of permsQuery.data.permissions) {
+        if ((PARTNER_PERMISSIONS as readonly string[]).includes(perm)) {
+          map[perm] = true
+        }
+      }
+      return map
+    }
+    return isOwnerFallback ? buildOwnerPermissions() : buildEmptyPermissions()
+  }, [permsQuery.data, isOwnerFallback])
 
   const value = useMemo<VenuePermissionsContextValue>(
     () => ({
       venues,
       activeVenue,
       setActiveVenueId: setSelectedVenueId,
-      isLoading: authLoading || venuesQuery.isPending,
+      isLoading: authLoading || venuesQuery.isPending || (Boolean(activeVenue) && permsQuery.isPending),
       isOwner,
       roleName,
       permissions,
       can: (permission: PartnerPermission) => Boolean(permissions[permission]),
     }),
-    [venues, activeVenue, authLoading, venuesQuery.isPending, isOwner, roleName, permissions],
+    [
+      venues,
+      activeVenue,
+      authLoading,
+      venuesQuery.isPending,
+      permsQuery.isPending,
+      isOwner,
+      roleName,
+      permissions,
+    ],
   )
 
   return (

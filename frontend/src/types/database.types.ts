@@ -66,6 +66,7 @@ export type Database = {
           customer_id: string
           end_time: string | null
           id: string
+          manual_discount_amount: number
           payment_gateway_ref: string | null
           payment_status: Database["public"]["Enums"]["payment_status"]
           resource_id: string
@@ -84,6 +85,7 @@ export type Database = {
           customer_id: string
           end_time?: string | null
           id?: string
+          manual_discount_amount?: number
           payment_gateway_ref?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
           resource_id: string
@@ -102,6 +104,7 @@ export type Database = {
           customer_id?: string
           end_time?: string | null
           id?: string
+          manual_discount_amount?: number
           payment_gateway_ref?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
           resource_id?: string
@@ -530,6 +533,99 @@ export type Database = {
         }
         Relationships: []
       }
+      venue_audit_logs: {
+        Row: {
+          action: string
+          actor_id: string | null
+          created_at: string
+          entity_id: string | null
+          entity_type: string
+          id: string
+          metadata: Json
+          venue_id: string
+        }
+        Insert: {
+          action: string
+          actor_id?: string | null
+          created_at?: string
+          entity_id?: string | null
+          entity_type: string
+          id?: string
+          metadata?: Json
+          venue_id: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          created_at?: string
+          entity_id?: string | null
+          entity_type?: string
+          id?: string
+          metadata?: Json
+          venue_id?: string
+        }
+        Relationships: []
+      }
+      venue_members: {
+        Row: {
+          created_at: string
+          id: string
+          invited_by: string | null
+          is_active: boolean
+          role_id: string
+          user_id: string
+          venue_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          invited_by?: string | null
+          is_active?: boolean
+          role_id: string
+          user_id: string
+          venue_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          invited_by?: string | null
+          is_active?: boolean
+          role_id?: string
+          user_id?: string
+          venue_id?: string
+        }
+        Relationships: []
+      }
+      venue_roles: {
+        Row: {
+          created_at: string
+          id: string
+          is_system_preset: boolean
+          name: string
+          permissions: Json
+          slug: string
+          venue_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name: string
+          permissions?: Json
+          slug: string
+          venue_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name?: string
+          permissions?: Json
+          slug?: string
+          venue_id?: string | null
+        }
+        Relationships: []
+      }
       venue_team: {
         Row: {
           created_at: string | null
@@ -673,9 +769,17 @@ export type Database = {
         Args: { p_category: string; p_target_date: string; p_venue_id: string }
         Returns: Json
       }
+      get_my_venue_permissions: {
+        Args: { p_venue_id: string }
+        Returns: Json
+      }
       get_venue_analytics: {
         Args: { p_end_ts: string; p_start_ts: string; p_venue_id: string }
         Returns: Json
+      }
+      has_venue_permission: {
+        Args: { p_permission: string; p_venue_id: string }
+        Returns: boolean
       }
       hold_resource_time: {
         Args: {
