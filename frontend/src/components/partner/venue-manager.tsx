@@ -19,7 +19,7 @@ import { getErrorMessage, KARACHI_FALLBACK, slugify } from "@/lib/utils"
 
 /** Mirrors the Edge Function's accepted folder prefix for venue imagery. */
 const VENUE_IMAGE_FOLDER = "venue-images"
-const MAX_IMAGES = 8
+const MAX_IMAGES = 10
 
 type FormState = {
   name: string
@@ -30,6 +30,10 @@ type FormState = {
   latitude: string
   longitude: string
   images: string[]
+  avatarUrl: string
+  businessEmail: string
+  businessPhone: string
+  businessWhatsapp: string
 }
 
 function getCoordinateFields(value: unknown): { latitude: string; longitude: string } {
@@ -94,6 +98,10 @@ function getInitialForm(venue?: VenueRow): FormState {
       latitude: "",
       longitude: "",
       images: [],
+      avatarUrl: "",
+      businessEmail: "",
+      businessPhone: "",
+      businessWhatsapp: "",
     }
   }
   const coordinates = getCoordinateFields(venue.coordinates)
@@ -106,6 +114,10 @@ function getInitialForm(venue?: VenueRow): FormState {
     latitude: coordinates.latitude,
     longitude: coordinates.longitude,
     images: readVenueImages(venue.amenities),
+    avatarUrl: venue.avatar_url ?? "",
+    businessEmail: venue.business_email ?? "",
+    businessPhone: venue.business_phone ?? "",
+    businessWhatsapp: venue.business_whatsapp ?? "",
   }
 }
 
@@ -215,6 +227,10 @@ export function VenueManager({
       description: form.description.trim() || null,
       amenities,
       coordinates: `POINT(${longitude} ${latitude})`,
+      avatar_url: form.avatarUrl.trim() || null,
+      business_email: form.businessEmail.trim() || null,
+      business_phone: form.businessPhone.trim() || null,
+      business_whatsapp: form.businessWhatsapp.trim() || null,
     }
     try {
       if (venue) {
@@ -286,6 +302,53 @@ export function VenueManager({
                   value={form.slug}
                   onChange={(event) => updateField("slug", event.target.value)}
                   placeholder="gulshan-sports-hub"
+                  className="h-11"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label htmlFor="venue-business-email">Business email</Label>
+                <Input
+                  id="venue-business-email"
+                  type="email"
+                  value={form.businessEmail}
+                  onChange={(event) => updateField("businessEmail", event.target.value)}
+                  placeholder="bookings@yourvenue.pk"
+                  className="h-11"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="venue-business-phone">Business phone</Label>
+                <Input
+                  id="venue-business-phone"
+                  type="tel"
+                  value={form.businessPhone}
+                  onChange={(event) => updateField("businessPhone", event.target.value)}
+                  placeholder="0300 1234567"
+                  className="h-11"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="venue-business-whatsapp">Business WhatsApp (optional)</Label>
+                <Input
+                  id="venue-business-whatsapp"
+                  type="tel"
+                  value={form.businessWhatsapp}
+                  onChange={(event) => updateField("businessWhatsapp", event.target.value)}
+                  placeholder="0300 1234567"
+                  className="h-11"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="venue-avatar-url">Venue Avatar / Logo URL (optional)</Label>
+                <Input
+                  id="venue-avatar-url"
+                  type="url"
+                  value={form.avatarUrl}
+                  onChange={(event) => updateField("avatarUrl", event.target.value)}
+                  placeholder="https://…"
                   className="h-11"
                 />
               </div>
@@ -384,7 +447,7 @@ export function VenueManager({
                   ref={fileInputRef}
                   id="venue-images"
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   multiple
                   className="sr-only"
                   onChange={handleFiles}
