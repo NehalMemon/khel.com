@@ -540,4 +540,43 @@ describe("2-Level Venue Space Builder, Bundle Pricing, Maintenance & Extras", ()
     assert.equal(settledBooking?.payment_status, "paid");
     assert.equal(Number(settledBooking?.total_charged), 4000);
   });
+
+  it("enforces business_email and business_phone alongside operating_hours and active resources before publishing", async () => {
+    const gatingVenueId = await tracker.createVenue({
+      ownerId: owner.id,
+      name: "Publish Gating Arena",
+      status: "draft",
+    });
+
+    await tracker.createResource({
+      venueId: gatingVenueId,
+      name: "Gating Pitch",
+      category: "Futsal",
+      hourlyRate: 2000,
+    });
+
+    const validHours = {
+      monday: { open: "09:00", close: "23:00" },
+    };
+
+    const { error: missingContactErr } = await owner.client
+      .from("venues")
+      .update({
+        operating_hours: validHours,
+        status: "published",
+      })
+      .eq("id", gatingVenueId);
+    assert.ok(missingContactErr, "Expected publish without business_email and business_phone to fail");
+
+    const { error: publishOkErr } = await owner.client
+      .from("venues")
+      .update({
+        operating_hours: validHours,
+        business_email: "arena@khel.pk",
+        business_phone: "03001234567",
+        status: "published",
+      })
+      .eq("id", gatingVenueId);
+    assert.equal(publishOkErr, null, publishOkErr?.message);
+  });
 });

@@ -24,6 +24,7 @@ interface VenueApplicationRecord {
   email: string;
   phone: string;
   cnic: string | null;
+  business_whatsapp?: string | null;
   venue_name: string;
   primary_category: string | null;
   description: string | null;
@@ -149,7 +150,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const { data: appData, error: fetchErr } = await supabaseAdmin
       .from("venue_applications")
       .select(
-        "id, applicant_name, email, phone, cnic, venue_name, primary_category, description, venue_address, city, verification_images, status",
+        "id, applicant_name, email, phone, cnic, business_whatsapp, venue_name, primary_category, description, venue_address, city, verification_images, status",
       )
       .eq("id", application_id)
       .single();
@@ -209,6 +210,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
         status: "draft",
         amenities: venueAmenities,
         coordinates: "POINT(67.0000 24.8600)",
+        business_email: app.email,
+        business_phone: app.phone,
+        business_whatsapp: app.business_whatsapp ?? null,
       })
       .select("id")
       .single();

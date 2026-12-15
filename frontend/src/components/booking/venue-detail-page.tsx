@@ -367,7 +367,17 @@ export function VenueDetailPage({ slug }: { slug: string }) {
 
       <section className="mt-7 grid gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:items-end">
         <div>
-          <Badge variant="secondary">Published venue</Badge>
+          <div className="flex items-center gap-3">
+            {venue.avatar_url ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={venue.avatar_url}
+                alt={`${venue.name} logo`}
+                className="size-12 rounded-xl border border-white/10 object-cover"
+              />
+            ) : null}
+            <Badge variant="secondary">Published venue</Badge>
+          </div>
           <h1 className="mt-4 max-w-3xl text-4xl font-black tracking-[-0.05em] sm:text-5xl">
             {venue.name}
           </h1>

@@ -396,6 +396,7 @@ export type Database = {
         Row: {
           admin_notes: string | null
           applicant_name: string
+          business_whatsapp: string | null
           city: string | null
           cnic: string | null
           created_at: string
@@ -413,6 +414,7 @@ export type Database = {
         Insert: {
           admin_notes?: string | null
           applicant_name: string
+          business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
           created_at?: string
@@ -430,6 +432,7 @@ export type Database = {
         Update: {
           admin_notes?: string | null
           applicant_name?: string
+          business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
           created_at?: string
@@ -574,7 +577,12 @@ export type Database = {
           address: string
           amenities: Json
           area_id: string | null
+          avatar_url: string | null
           avg_rating: number
+          brand_group_id: string | null
+          business_email: string | null
+          business_phone: string | null
+          business_whatsapp: string | null
           coordinates: unknown
           created_at: string
           description: string | null
@@ -592,7 +600,12 @@ export type Database = {
           address: string
           amenities?: Json
           area_id?: string | null
+          avatar_url?: string | null
           avg_rating?: number
+          brand_group_id?: string | null
+          business_email?: string | null
+          business_phone?: string | null
+          business_whatsapp?: string | null
           coordinates: unknown
           created_at?: string
           description?: string | null
@@ -610,7 +623,12 @@ export type Database = {
           address?: string
           amenities?: Json
           area_id?: string | null
+          avatar_url?: string | null
           avg_rating?: number
+          brand_group_id?: string | null
+          business_email?: string | null
+          business_phone?: string | null
+          business_whatsapp?: string | null
           coordinates?: unknown
           created_at?: string
           description?: string | null

@@ -53,7 +53,11 @@ describe("Partner Venue Setup: Nested Resources & Publish Gating", () => {
 
     const { error: publishNoHoursErr } = await ownerA.client
       .from("venues")
-      .update({ status: "published" })
+      .update({
+        status: "published",
+        business_email: "setup@khel.pk",
+        business_phone: "03001234567",
+      })
       .eq("id", venueAId);
     assert.ok(publishNoHoursErr, "Publishing without operating_hours must fail");
 
@@ -70,7 +74,11 @@ describe("Partner Venue Setup: Nested Resources & Publish Gating", () => {
 
     const { error: publishNoResourcesErr } = await ownerA.client
       .from("venues")
-      .update({ status: "published" })
+      .update({
+        status: "published",
+        business_email: "setup@khel.pk",
+        business_phone: "03001234567",
+      })
       .eq("id", venueAId);
     assert.ok(publishNoResourcesErr, "Publishing without active resources must fail");
 
@@ -91,7 +99,11 @@ describe("Partner Venue Setup: Nested Resources & Publish Gating", () => {
 
     const { error: publishInactiveOnlyErr } = await ownerA.client
       .from("venues")
-      .update({ status: "published" })
+      .update({
+        status: "published",
+        business_email: "setup@khel.pk",
+        business_phone: "03001234567",
+      })
       .eq("id", venueAId);
     assert.ok(publishInactiveOnlyErr, "Publishing with only inactive resources must fail");
 
@@ -113,7 +125,11 @@ describe("Partner Venue Setup: Nested Resources & Publish Gating", () => {
 
     const { data: publishedVenue, error: publishOkErr } = await ownerA.client
       .from("venues")
-      .update({ status: "published" })
+      .update({
+        status: "published",
+        business_email: "setup@khel.pk",
+        business_phone: "03001234567",
+      })
       .eq("id", venueAId)
       .select("id, status")
       .single();
