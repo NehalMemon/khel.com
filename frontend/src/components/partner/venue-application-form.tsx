@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Notice } from "@/components/app/notice"
+import { useAuth } from "@/components/auth/auth-provider"
 import { VenueMapPicker } from "@/components/partner/venue-map-picker"
 import { useSubmitVenueApplicationMutation } from "@/hooks/use-applications"
 import { uploadApplicationVerificationImage } from "@/lib/queries/applications"
@@ -198,6 +199,7 @@ function loadSavedDraft(): WizardFormState | null {
 }
 
 export function VenueApplicationForm() {
+  const { user } = useAuth()
   const [form, setForm] = useState<WizardFormState>(INITIAL_STATE)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -362,6 +364,10 @@ export function VenueApplicationForm() {
       const submittedName = form.venueName.trim()
       await mutation.mutateAsync({
         applicant_name: form.applicantName.trim() || submittedName,
+        applicant_user_id: user?.id ?? null,
+        applicant_email: (user?.email ?? form.email).trim(),
+        business_email: form.email.trim(),
+        business_phone: form.phone.trim(),
         email: form.email.trim(),
         phone: form.phone.trim(),
         business_whatsapp: form.businessWhatsapp.trim() || null,
