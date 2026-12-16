@@ -148,4 +148,58 @@ describe("Platform Admin RAM & Venue Approval Flow", () => {
       .eq("owner_id", applicant2.id);
     assert.equal(venues?.length ?? 0, 0);
   });
+
+  it("approves application without an existing user profile and auto-claims ownership on signup", async () => {
+    const futureEmail = `unclaimed.${crypto.randomUUID().slice(0, 8)}@khel-test.local`;
+    const { data: app3, error: app3Err } = await admin
+      .from("venue_applications")
+      .insert({
+        applicant_name: "Unclaimed Arena",
+        applicant_email: futureEmail,
+        email: futureEmail,
+        business_email: "desk@unclaimed.pk",
+        business_phone: "02134567890",
+        phone: "02134567890",
+        venue_name: "Unclaimed Arena",
+        venue_address: "Plot 77, Gulshan",
+        verification_images: ["https://example.com/photo3.jpg"],
+      })
+      .select("id")
+      .single();
+    assert.equal(app3Err, null, app3Err?.message);
+    tracker.applicationIds.push(app3!.id);
+
+    const { data: venueId, error: approveErr } = await reviewer.client.rpc(
+      "approve_venue_application",
+      { p_application_id: app3!.id },
+    );
+    assert.equal(approveErr, null, approveErr?.message);
+    assert.ok(venueId);
+    tracker.venueIds.push(venueId);
+
+    const { data: pendingVenue } = await admin
+      .from("venues")
+      .select("owner_id, pending_owner_email, business_email")
+      .eq("id", venueId)
+      .single();
+    assert.equal(pendingVenue?.owner_id, null);
+    assert.equal(pendingVenue?.pending_owner_email, futureEmail);
+    assert.equal(pendingVenue?.business_email, "desk@unclaimed.pk");
+
+    const { data: createdAuth, error: authErr } = await admin.auth.admin.createUser({
+      email: futureEmail,
+      password: "TestPassword123!",
+      email_confirm: true,
+    });
+    assert.equal(authErr, null, authErr?.message);
+    tracker.userIds.push(createdAuth.user!.id);
+
+    const { data: claimedVenue } = await admin
+      .from("venues")
+      .select("owner_id, pending_owner_email")
+      .eq("id", venueId)
+      .single();
+    assert.equal(claimedVenue?.owner_id, createdAuth.user!.id);
+    assert.equal(claimedVenue?.pending_owner_email, null);
+  });
 });

@@ -6,6 +6,10 @@ import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-b
 export type VenueApplicationValues = Pick<
   VenueApplicationInsert,
   | "applicant_name"
+  | "applicant_user_id"
+  | "applicant_email"
+  | "business_email"
+  | "business_phone"
   | "email"
   | "phone"
   | "business_whatsapp"
@@ -21,7 +25,7 @@ export type VenueApplicationValues = Pick<
 >
 
 const applicationFields =
-  "id, applicant_name, email, phone, business_whatsapp, cnic, venue_name, primary_category, description, venue_address, city, latitude, longitude, verification_images, status, admin_notes, rejection_reason, created_at, updated_at"
+  "id, applicant_name, applicant_user_id, applicant_email, business_email, business_phone, email, phone, business_whatsapp, cnic, venue_name, primary_category, description, venue_address, city, latitude, longitude, verification_images, status, admin_notes, rejection_reason, created_at, updated_at"
 
 const VERIFICATION_IMAGE_FOLDER = "venue-verification"
 

@@ -56,6 +56,21 @@ export default function AdminApplicationsPage() {
     return all.filter((a) => a.status === filter)
   }, [appsQuery.data, filter])
 
+  const pendingCount = useMemo(() => {
+    const all = appsQuery.data ?? []
+    return all.filter((a) => a.status === "pending").length
+  }, [appsQuery.data])
+
+  const approvedCount = useMemo(() => {
+    const all = appsQuery.data ?? []
+    return all.filter((a) => a.status === "approved").length
+  }, [appsQuery.data])
+
+  const rejectedCount = useMemo(() => {
+    const all = appsQuery.data ?? []
+    return all.filter((a) => a.status === "rejected").length
+  }, [appsQuery.data])
+
   async function handleApprove() {
     if (!selected) return
     setError(null)
@@ -65,6 +80,11 @@ export default function AdminApplicationsPage() {
         applicationId: selected.id,
         notes: notes.trim() || undefined,
       })
+      void fetch("/api/admin/applications/notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ applicationId: selected.id, status: "approved" }),
+      }).catch(() => {})
       setNotice(`Approved "${selected.venue_name}" and created draft venue.`)
       setSelected(null)
       setNotes("")
@@ -86,6 +106,15 @@ export default function AdminApplicationsPage() {
         applicationId: selected.id,
         reason: rejectReason.trim(),
       })
+      void fetch("/api/admin/applications/notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          applicationId: selected.id,
+          status: "rejected",
+          reason: rejectReason.trim(),
+        }),
+      }).catch(() => {})
       setNotice(`Rejected "${selected.venue_name}".`)
       setSelected(null)
       setRejectReason("")
@@ -96,6 +125,180 @@ export default function AdminApplicationsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Hero Banner */}
+      <div className="rounded-2xl bg-gradient-to-br from-[#121420] to-[#B0228C] p-6 sm:p-8 text-white">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+              Platform Overview
+            </h1>
+            <p className="mt-1 text-sm text-white/80">
+              Monitor venue applications, approvals, and platform health.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="secondary" className="bg-white/10 border-white/20 text-white hover:bg-white/20">
+              View Reports
+            </Button>
+            <Button className="bg-[#F75C03] text-white hover:bg-[#F75C03]/90">
+              Manage Queue
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* KPI Stat Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="border-[#E2E8F0]">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">Total Venues</p>
+              <div className="size-8 rounded-full bg-[#B0228C]/10 flex items-center justify-center">
+                <span className="text-[#B0228C] text-sm font-bold">V</span>
+              </div>
+            </div>
+            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+              {appsQuery.data?.length ?? 0}
+            </p>
+            <div className="flex items-center gap-1 mt-1">
+              <span className="text-xs font-medium text-[#75E4B3]">+12%</span>
+              <span className="text-xs text-muted-foreground">vs last month</span>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-[#E2E8F0]">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">Pending Review</p>
+              <div className="size-8 rounded-full bg-[#F75C03]/10 flex items-center justify-center">
+                <span className="text-[#F75C03] text-sm font-bold">P</span>
+              </div>
+            </div>
+            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+              {pendingCount}
+            </p>
+            <div className="flex items-center gap-1 mt-1">
+              <span className="text-xs font-medium text-[#F75C03]">+3</span>
+              <span className="text-xs text-muted-foreground">new today</span>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-[#E2E8F0]">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">Active Bookings</p>
+              <div className="size-8 rounded-full bg-[#75E4B3]/10 flex items-center justify-center">
+                <span className="text-[#75E4B3] text-sm font-bold">B</span>
+              </div>
+            </div>
+            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+              0
+            </p>
+            <div className="flex items-center gap-1 mt-1">
+              <span className="text-xs font-medium text-[#75E4B3]">+8%</span>
+              <span className="text-xs text-muted-foreground">vs last week</span>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-[#E2E8F0]">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">Total Revenue</p>
+              <div className="size-8 rounded-full bg-[#B0228C]/10 flex items-center justify-center">
+                <span className="text-[#B0228C] text-sm font-bold">R</span>
+              </div>
+            </div>
+            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+              PKR 0
+            </p>
+            <div className="flex items-center gap-1 mt-1">
+              <span className="text-xs font-medium text-[#75E4B3]">+15%</span>
+              <span className="text-xs text-muted-foreground">vs last month</span>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Two-Column Data Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Left Panel - Trend Chart */}
+        <Card className="lg:col-span-7 border-[#E2E8F0]">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle className="text-base">Application Velocity</CardTitle>
+                <p className="text-sm text-muted-foreground mt-1">
+                  New applications over time
+                </p>
+              </div>
+              <div className="flex gap-1">
+                <Button size="xs" variant="outline">Yearly</Button>
+                <Button size="xs" variant="outline">Monthly</Button>
+                <Button size="xs" variant="outline">Weekly</Button>
+                <Button size="xs" variant="outline">Daily</Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="h-64 flex items-center justify-center text-muted-foreground text-sm">
+              Chart placeholder — application trend
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Right Panel - Activity & Status */}
+        <Card className="lg:col-span-5 border-[#E2E8F0]">
+          <CardHeader>
+            <CardTitle className="text-base">Activity & Status</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="size-2.5 rounded-full bg-[#B0228C]" />
+              <div className="flex-1">
+                <p className="text-sm font-medium">Pending Applications</p>
+                <p className="text-xs text-muted-foreground">Awaiting review</p>
+              </div>
+              <Badge variant="secondary" className="tabular-nums">{pendingCount}</Badge>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="size-2.5 rounded-full bg-[#F75C03]" />
+              <div className="flex-1">
+                <p className="text-sm font-medium">Approved Venues</p>
+                <p className="text-xs text-muted-foreground">Ready for setup</p>
+              </div>
+              <Badge variant="secondary" className="tabular-nums">{approvedCount}</Badge>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="size-2.5 rounded-full bg-[#75E4B3]" />
+              <div className="flex-1">
+                <p className="text-sm font-medium">Rejected Queue</p>
+                <p className="text-xs text-muted-foreground">Needs attention</p>
+              </div>
+              <Badge variant="secondary" className="tabular-nums">{rejectedCount}</Badge>
+            </div>
+
+            <div className="pt-3 border-t border-border">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+                Onboarding Progress
+              </p>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span>Application Submitted</span>
+                  <span className="tabular-nums text-muted-foreground">{approvedCount + pendingCount}</span>
+                </div>
+                <div className="h-2 bg-muted rounded-full overflow-hidden">
+                  <div className="h-full bg-[#B0228C] rounded-full" style={{ width: "60%" }} />
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Applications Table */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Venue Applications</h1>

@@ -482,7 +482,11 @@ export type Database = {
       venue_applications: {
         Row: {
           admin_notes: string | null
+          applicant_email: string | null
           applicant_name: string
+          applicant_user_id: string | null
+          business_email: string | null
+          business_phone: string | null
           business_whatsapp: string | null
           city: string | null
           cnic: string | null
@@ -503,7 +507,11 @@ export type Database = {
         }
         Insert: {
           admin_notes?: string | null
+          applicant_email?: string | null
           applicant_name: string
+          applicant_user_id?: string | null
+          business_email?: string | null
+          business_phone?: string | null
           business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
@@ -524,7 +532,11 @@ export type Database = {
         }
         Update: {
           admin_notes?: string | null
+          applicant_email?: string | null
           applicant_name?: string
+          applicant_user_id?: string | null
+          business_email?: string | null
+          business_phone?: string | null
           business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
@@ -781,7 +793,8 @@ export type Database = {
           max_advance_booking_days: number | null
           name: string
           operating_hours: Json | null
-          owner_id: string
+          owner_id: string | null
+          pending_owner_email: string | null
           slug: string
           status: Database["public"]["Enums"]["venue_status"]
           subscription_tier: string | null
@@ -806,7 +819,8 @@ export type Database = {
           max_advance_booking_days?: number | null
           name: string
           operating_hours?: Json | null
-          owner_id: string
+          owner_id?: string | null
+          pending_owner_email?: string | null
           slug: string
           status?: Database["public"]["Enums"]["venue_status"]
           subscription_tier?: string | null
@@ -831,7 +845,8 @@ export type Database = {
           max_advance_booking_days?: number | null
           name?: string
           operating_hours?: Json | null
-          owner_id?: string
+          owner_id?: string | null
+          pending_owner_email?: string | null
           slug?: string
           status?: Database["public"]["Enums"]["venue_status"]
           subscription_tier?: string | null
@@ -858,6 +873,10 @@ export type Database = {
       }
       calculate_resource_hourly_rate: {
         Args: { p_resource_id: string }
+        Returns: number
+      }
+      claim_pending_venue_ownership: {
+        Args: Record<PropertyKey, never>
         Returns: number
       }
       confirm_booking_with_payment: {

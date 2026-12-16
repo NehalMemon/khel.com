@@ -44,8 +44,15 @@ export function VenueMapPicker({
         zoomControl: true,
       })
 
-      L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-        attribution: "&copy; OpenStreetMap &copy; CARTO",
+      const tileUrl =
+        process.env.NEXT_PUBLIC_MAP_TILE_URL ||
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+      const tileAttribution =
+        process.env.NEXT_PUBLIC_MAP_ATTRIBUTION ||
+        "&copy; OpenStreetMap contributors"
+
+      L.tileLayer(tileUrl, {
+        attribution: tileAttribution,
         maxZoom: 19,
       }).addTo(map)
 
