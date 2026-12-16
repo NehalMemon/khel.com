@@ -209,3 +209,13 @@
     display: none;
   }
 }
+
+/* Khel.com Back-Office Workspace Tokens */
+:root {
+  --khel-plum: #b0228c;
+  --khel-lilac: #b2a3b5;
+  --khel-orange: #f75c03;
+  --khel-aqua: #75e4b3;
+  --khel-ink: #121420;
+  --khel-canvas: #f8fafc;
+}
