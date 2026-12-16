@@ -47,9 +47,12 @@ export function VenueMapPicker({
       const tileUrl =
         process.env.NEXT_PUBLIC_MAP_TILE_URL ||
         "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+      const tileAttribution =
+        process.env.NEXT_PUBLIC_MAP_ATTRIBUTION ||
+        "&copy; OpenStreetMap contributors"
 
       L.tileLayer(tileUrl, {
-        attribution: "&copy; OpenStreetMap contributors",
+        attribution: tileAttribution,
         maxZoom: 19,
       }).addTo(map)
 
