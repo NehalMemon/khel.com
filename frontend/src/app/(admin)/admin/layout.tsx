@@ -8,13 +8,8 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileText,
-  KeyRound,
   LayoutDashboard,
-  MessageSquare,
-  Bell,
-  Settings,
   ShieldAlert,
-  Ticket,
   Users,
   XCircle,
 } from "lucide-react"
@@ -92,21 +87,11 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       ],
     },
     {
-      title: "COMMUNICATION",
-      items: [
-        { href: "/admin/logs?tab=notifications", label: "Notifications", icon: Bell },
-        { href: "/admin/logs?tab=messages", label: "User Messages", icon: MessageSquare },
-        { href: "/admin/logs?tab=tickets", label: "Support Tickets", icon: Ticket },
-      ],
-    },
-    {
       title: "SETTINGS",
       items: [
-        { href: "/admin/team?tab=config", label: "System Config", icon: Settings },
         ...(can("manage_platform_admins")
           ? [{ href: "/admin/team", label: "Admin Roles", icon: Users }]
           : []),
-        { href: "/admin/team?tab=keys", label: "Access Keys", icon: KeyRound },
       ],
     },
   ].filter((group) => group.items.length > 0)

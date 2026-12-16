@@ -1,10 +1,17 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import { CheckCircle2, Eye, LoaderCircle, XCircle } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/components/ui/chart"
 import {
   Sheet,
   SheetContent,
@@ -25,23 +32,35 @@ import { Textarea } from "@/components/ui/textarea"
 import { Notice } from "@/components/app/notice"
 import { VenueMapPicker } from "@/components/partner/venue-map-picker"
 import {
+  useAllBookings,
+  useAllVenues,
   useApproveApplicationMutation,
   useMyPlatformAdminContext,
   usePlatformApplications,
   useRejectApplicationMutation,
 } from "@/hooks/use-admin-data"
 import type { VenueApplicationRow } from "@/lib/database.types"
-import { getErrorMessage } from "@/lib/utils"
+import { formatCurrency, getErrorMessage } from "@/lib/utils"
 
 type StatusFilter = "pending" | "approved" | "rejected" | "all"
+type VelocityTimeframe = "Yearly" | "Monthly" | "Weekly" | "Daily"
+
+const velocityChartConfig: ChartConfig = {
+  applications: { label: "Applications", color: "#B0228C" },
+  bookings: { label: "Bookings", color: "#75E4B3" },
+}
 
 export default function AdminApplicationsPage() {
   const ctxQuery = useMyPlatformAdminContext()
   const appsQuery = usePlatformApplications()
+  const venuesQuery = useAllVenues()
+  const bookingsQuery = useAllBookings()
   const approveMutation = useApproveApplicationMutation()
   const rejectMutation = useRejectApplicationMutation()
 
   const [filter, setFilter] = useState<StatusFilter>("pending")
+  const [timeframe, setTimeframe] = useState<VelocityTimeframe>("Monthly")
+  const [nowMs] = useState(() => Date.now())
   const [selected, setSelected] = useState<VenueApplicationRow | null>(null)
   const [notes, setNotes] = useState("")
   const [rejectReason, setRejectReason] = useState("")
@@ -55,6 +74,50 @@ export default function AdminApplicationsPage() {
     if (filter === "all") return all
     return all.filter((a) => a.status === filter)
   }, [appsQuery.data, filter])
+
+  const allApps = useMemo(() => appsQuery.data ?? [], [appsQuery.data])
+  const allVenues = useMemo(() => venuesQuery.data ?? [], [venuesQuery.data])
+  const allBookings = useMemo(() => bookingsQuery.data ?? [], [bookingsQuery.data])
+
+  const todaySubmittedCount = useMemo(() => {
+    const todayStr = new Date(nowMs).toISOString().slice(0, 10)
+    return allApps.filter((a) => a.created_at.slice(0, 10) === todayStr).length
+  }, [allApps, nowMs])
+
+  const confirmedBookings = useMemo(
+    () => allBookings.filter((b) => b.status === "confirmed"),
+    [allBookings],
+  )
+  const totalRevenuePkr = useMemo(
+    () => confirmedBookings.reduce((sum, b) => sum + Number(b.total_charged || 0), 0),
+    [confirmedBookings],
+  )
+
+  const velocityData = useMemo(() => {
+    const bucketCount = timeframe === "Yearly" ? 12 : timeframe === "Monthly" ? 6 : 7
+    const buckets: Array<{ label: string; applications: number; bookings: number }> = []
+    for (let i = bucketCount - 1; i >= 0; i--) {
+      const d = new Date(nowMs)
+      if (timeframe === "Yearly" || timeframe === "Monthly") {
+        d.setMonth(d.getMonth() - i)
+        const key = d.toISOString().slice(0, 7)
+        buckets.push({
+          label: key,
+          applications: allApps.filter((a) => a.created_at.slice(0, 7) === key).length,
+          bookings: allBookings.filter((b) => b.created_at.slice(0, 7) === key).length,
+        })
+      } else {
+        d.setDate(d.getDate() - i)
+        const key = d.toISOString().slice(0, 10)
+        buckets.push({
+          label: key.slice(5),
+          applications: allApps.filter((a) => a.created_at.slice(0, 10) === key).length,
+          bookings: allBookings.filter((b) => b.created_at.slice(0, 10) === key).length,
+        })
+      }
+    }
+    return buckets
+  }, [allApps, allBookings, timeframe, nowMs])
 
   const pendingCount = useMemo(() => {
     const all = appsQuery.data ?? []
@@ -149,28 +212,27 @@ export default function AdminApplicationsPage() {
 
       {/* KPI Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="border-[#E2E8F0]">
+        <Card className="border-slate-200 bg-white text-[#121420]">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">Total Venues</p>
+              <p className="text-sm text-slate-500">Total Venues</p>
               <div className="size-8 rounded-full bg-[#B0228C]/10 flex items-center justify-center">
                 <span className="text-[#B0228C] text-sm font-bold">V</span>
               </div>
             </div>
             <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
-              {appsQuery.data?.length ?? 0}
+              {allVenues.length}
             </p>
-            <div className="flex items-center gap-1 mt-1">
-              <span className="text-xs font-medium text-[#75E4B3]">+12%</span>
-              <span className="text-xs text-muted-foreground">vs last month</span>
-            </div>
+            <p className="text-xs text-slate-500 mt-1 tabular-nums">
+              {allVenues.length === 0 ? "No venues onboarded yet" : `${allVenues.filter((v) => v.status === "published").length} published`}
+            </p>
           </CardContent>
         </Card>
 
-        <Card className="border-[#E2E8F0]">
+        <Card className="border-slate-200 bg-white text-[#121420]">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">Pending Review</p>
+              <p className="text-sm text-slate-500">Pending Review</p>
               <div className="size-8 rounded-full bg-[#F75C03]/10 flex items-center justify-center">
                 <span className="text-[#F75C03] text-sm font-bold">P</span>
               </div>
@@ -178,46 +240,43 @@ export default function AdminApplicationsPage() {
             <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
               {pendingCount}
             </p>
-            <div className="flex items-center gap-1 mt-1">
-              <span className="text-xs font-medium text-[#F75C03]">+3</span>
-              <span className="text-xs text-muted-foreground">new today</span>
-            </div>
+            <p className="text-xs text-slate-500 mt-1 tabular-nums">
+              <span className="font-medium text-[#F75C03]">+{todaySubmittedCount}</span> submitted today
+            </p>
           </CardContent>
         </Card>
 
-        <Card className="border-[#E2E8F0]">
+        <Card className="border-slate-200 bg-white text-[#121420]">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">Active Bookings</p>
-              <div className="size-8 rounded-full bg-[#75E4B3]/10 flex items-center justify-center">
-                <span className="text-[#75E4B3] text-sm font-bold">B</span>
+              <p className="text-sm text-slate-500">Active Bookings</p>
+              <div className="size-8 rounded-full bg-[#75E4B3]/20 flex items-center justify-center">
+                <span className="text-[#121420] text-sm font-bold">B</span>
               </div>
             </div>
             <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
-              0
+              {confirmedBookings.length}
             </p>
-            <div className="flex items-center gap-1 mt-1">
-              <span className="text-xs font-medium text-[#75E4B3]">+8%</span>
-              <span className="text-xs text-muted-foreground">vs last week</span>
-            </div>
+            <p className="text-xs text-slate-500 mt-1 tabular-nums">
+              {allBookings.length} total booking records
+            </p>
           </CardContent>
         </Card>
 
-        <Card className="border-[#E2E8F0]">
+        <Card className="border-slate-200 bg-white text-[#121420]">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-muted-foreground">Total Revenue</p>
+              <p className="text-sm text-slate-500">Total Revenue</p>
               <div className="size-8 rounded-full bg-[#B0228C]/10 flex items-center justify-center">
                 <span className="text-[#B0228C] text-sm font-bold">R</span>
               </div>
             </div>
             <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
-              PKR 0
+              {formatCurrency(totalRevenuePkr)}
             </p>
-            <div className="flex items-center gap-1 mt-1">
-              <span className="text-xs font-medium text-[#75E4B3]">+15%</span>
-              <span className="text-xs text-muted-foreground">vs last month</span>
-            </div>
+            <p className="text-xs text-slate-500 mt-1 tabular-nums">
+              Confirmed bookings total
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -225,32 +284,62 @@ export default function AdminApplicationsPage() {
       {/* Two-Column Data Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Panel - Trend Chart */}
-        <Card className="lg:col-span-7 border-[#E2E8F0]">
+        <Card className="lg:col-span-7 border-slate-200 bg-white text-[#121420]">
           <CardHeader>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle className="text-base">Application Velocity</CardTitle>
-                <p className="text-sm text-muted-foreground mt-1">
-                  New applications over time
+                <CardTitle className="text-base">Application & Booking Velocity</CardTitle>
+                <p className="text-sm text-slate-500 mt-1">
+                  Live database activity over time
                 </p>
               </div>
               <div className="flex gap-1">
-                <Button size="xs" variant="outline">Yearly</Button>
-                <Button size="xs" variant="outline">Monthly</Button>
-                <Button size="xs" variant="outline">Weekly</Button>
-                <Button size="xs" variant="outline">Daily</Button>
+                {(["Yearly", "Monthly", "Weekly", "Daily"] as const).map((tf) => (
+                  <Button
+                    key={tf}
+                    size="xs"
+                    variant={timeframe === tf ? "default" : "outline"}
+                    className={
+                      timeframe === tf
+                        ? "bg-[#B0228C] text-white hover:bg-[#B0228C]/90"
+                        : "border-slate-200 text-slate-600"
+                    }
+                    onClick={() => setTimeframe(tf)}
+                  >
+                    {tf}
+                  </Button>
+                ))}
               </div>
             </div>
           </CardHeader>
           <CardContent>
-            <div className="h-64 flex items-center justify-center text-muted-foreground text-sm">
-              Chart placeholder — application trend
-            </div>
+            <ChartContainer config={velocityChartConfig} className="h-64 w-full">
+              <AreaChart data={velocityData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                <XAxis dataKey="label" tickLine={false} axisLine={false} />
+                <YAxis tickLine={false} axisLine={false} width={32} allowDecimals={false} />
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Area
+                  type="monotone"
+                  dataKey="applications"
+                  stroke="#B0228C"
+                  fill="#B0228C"
+                  fillOpacity={0.18}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="bookings"
+                  stroke="#75E4B3"
+                  fill="#75E4B3"
+                  fillOpacity={0.22}
+                />
+              </AreaChart>
+            </ChartContainer>
           </CardContent>
         </Card>
 
         {/* Right Panel - Activity & Status */}
-        <Card className="lg:col-span-5 border-[#E2E8F0]">
+        <Card className="lg:col-span-5 border-slate-200 bg-white text-[#121420]">
           <CardHeader>
             <CardTitle className="text-base">Activity & Status</CardTitle>
           </CardHeader>

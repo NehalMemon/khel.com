@@ -1,8 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { useState, type ReactNode } from "react"
+import { usePathname, useSearchParams } from "next/navigation"
+import { useMemo, useState, type ReactNode } from "react"
 import {
   Bell,
   ChevronLeft,
@@ -60,8 +60,27 @@ export function WorkspaceShell({
   children: ReactNode
 }) {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+
+  const currentSearch = searchParams.toString()
+  const activeHref = useMemo(() => {
+    const allItems = navGroups.flatMap((g) => g.items)
+    const currentFull = currentSearch ? `${pathname}?${currentSearch}` : pathname
+    const exactFull = allItems.find((item) => item.href === currentFull)
+    if (exactFull) return exactFull.href
+    const exactPath = allItems.find((item) => item.href === pathname)
+    if (exactPath) return exactPath.href
+    const prefixMatch = allItems.find(
+      (item) =>
+        !item.href.includes("?") &&
+        item.href !== "/admin" &&
+        item.href !== "/partner/dashboard" &&
+        pathname.startsWith(item.href),
+    )
+    return prefixMatch?.href ?? null
+  }, [navGroups, pathname, currentSearch])
 
   const initials = (userName || userEmail || "KH").slice(0, 2).toUpperCase()
 
@@ -78,11 +97,7 @@ export function WorkspaceShell({
             <div className="space-y-0.5">
               {group.items.map((item) => {
                 const Icon = item.icon
-                const baseHref = item.href.split("?")[0]
-                const active =
-                  baseHref === "/admin" || baseHref === "/partner/dashboard"
-                    ? pathname === baseHref
-                    : pathname.startsWith(baseHref)
+                const active = item.href === activeHref
                 return (
                   <Link
                     key={item.href}
