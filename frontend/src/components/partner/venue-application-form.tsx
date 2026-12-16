@@ -201,6 +201,8 @@ function loadSavedDraft(): WizardFormState | null {
 export function VenueApplicationForm() {
   const { user } = useAuth()
   const [form, setForm] = useState<WizardFormState>(INITIAL_STATE)
+  const [companyFax, setCompanyFax] = useState("")
+  const [mountedAt] = useState(() => Date.now())
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [uploadStatus, setUploadStatus] = useState<{ current: number; total: number } | null>(null)
@@ -362,25 +364,35 @@ export function VenueApplicationForm() {
     submittingRef.current = true
     try {
       const submittedName = form.venueName.trim()
-      await mutation.mutateAsync({
-        applicant_name: form.applicantName.trim() || submittedName,
-        applicant_user_id: user?.id ?? null,
-        applicant_email: (user?.email ?? form.email).trim(),
-        business_email: form.email.trim(),
-        business_phone: form.phone.trim(),
-        email: form.email.trim(),
-        phone: form.phone.trim(),
-        business_whatsapp: form.businessWhatsapp.trim() || null,
-        cnic: null,
-        venue_name: submittedName,
-        primary_category: form.primaryCategory.trim(),
-        description: form.description.trim(),
-        city: form.city.trim(),
-        venue_address: form.venueAddress.trim(),
-        latitude: form.latitude,
-        longitude: form.longitude,
-        verification_images: form.verificationImages,
+      const res = await fetch("/api/partner/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          applicant_name: form.applicantName.trim() || submittedName,
+          applicant_user_id: user?.id ?? null,
+          applicant_email: (user?.email ?? form.email).trim(),
+          business_email: form.email.trim(),
+          business_phone: form.phone.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          business_whatsapp: form.businessWhatsapp.trim() || null,
+          cnic: null,
+          venue_name: submittedName,
+          primary_category: form.primaryCategory.trim(),
+          description: form.description.trim(),
+          city: form.city.trim(),
+          venue_address: form.venueAddress.trim(),
+          latitude: form.latitude,
+          longitude: form.longitude,
+          verification_images: form.verificationImages,
+          company_fax: companyFax,
+          submitted_after_ms: Date.now() - mountedAt,
+        }),
       })
+      const payload = (await res.json()) as { error?: string }
+      if (!res.ok) {
+        throw new Error(payload.error || "Could not submit application.")
+      }
       try {
         window.sessionStorage.removeItem(DRAFT_STORAGE_KEY)
       } catch {
@@ -498,6 +510,16 @@ export function VenueApplicationForm() {
       {/* Stage 1: Owner Identity */}
       {form.step === 1 ? (
         <div className="grid gap-4">
+          <input
+            type="text"
+            name="company_fax"
+            tabIndex={-1}
+            aria-hidden="true"
+            autoComplete="off"
+            value={companyFax}
+            onChange={(e) => setCompanyFax(e.target.value)}
+            className="pointer-events-none absolute -left-[9999px] h-0 w-0 opacity-0"
+          />
           <div className="grid gap-2">
             <Label htmlFor="applicantName">Business / Brand Contact Name (optional)</Label>
             <Input
