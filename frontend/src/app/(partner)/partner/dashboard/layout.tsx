@@ -179,7 +179,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
       title: "OPERATIONS",
       items: [
         ...(can("manage_zones") || can("toggle_maintenance")
-          ? [{ href: "/partner?tab=resources", label: "Resources & Courts", icon: Layers }]
+          ? [{ href: "/partner/dashboard/resources", label: "Resources & Courts", icon: Layers }]
           : []),
         ...(can("apply_manual_discount") || can("manage_zones")
           ? [{ href: "/partner?tab=extras", label: "Pricing & Add-ons", icon: Tag }]
