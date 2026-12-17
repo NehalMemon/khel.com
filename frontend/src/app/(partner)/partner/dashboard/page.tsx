@@ -52,8 +52,8 @@ import { formatCurrency } from "@/lib/utils"
 type PresetRange = "today" | "7d" | "30d" | "90d" | "custom"
 
 const PIE_COLORS = [
-  "#10b981",
-  "#3b82f6",
+  "#10B981",
+  "#10B981",
   "#f59e0b",
   "#ec4899",
   "#8b5cf6",
@@ -61,16 +61,16 @@ const PIE_COLORS = [
 ]
 
 const trendChartConfig: ChartConfig = {
-  earnings_pkr: { label: "Earnings (PKR)", color: "#10b981" },
-  bookings_count: { label: "Bookings", color: "#3b82f6" },
+  earnings_pkr: { label: "Earnings (PKR)", color: "#10B981" },
+  bookings_count: { label: "Bookings", color: "#10B981" },
 }
 
 const hoursChartConfig: ChartConfig = {
-  bookings_count: { label: "Bookings", color: "#10b981" },
+  bookings_count: { label: "Bookings", color: "#10B981" },
 }
 
 const categoryChartConfig: ChartConfig = {
-  earnings_pkr: { label: "Earnings (PKR)", color: "#10b981" },
+  earnings_pkr: { label: "Earnings (PKR)", color: "#10B981" },
 }
 
 function getPresetBounds(preset: Exclude<PresetRange, "custom">): { from: Date; to: Date } {
@@ -117,8 +117,8 @@ export default function PartnerDashboardOverviewPage() {
   if (!can("view_analytics")) {
     return (
       <Card>
-        <CardContent className="flex items-center gap-3 py-10 text-sm text-muted-foreground">
-          <ShieldAlert className="size-5 text-destructive" />
+        <CardContent className="flex items-center gap-3 py-10 text-sm text-[#6B7280]">
+          <ShieldAlert className="size-5 text-[#EF4444]" />
           You do not have permission to view analytics for this branch.
         </CardContent>
       </Card>
@@ -128,7 +128,7 @@ export default function PartnerDashboardOverviewPage() {
   if (!activeVenue) {
     return (
       <Card>
-        <CardContent className="py-10 text-center text-sm text-muted-foreground">
+        <CardContent className="py-10 text-center text-sm text-[#6B7280]">
           Create or select a venue branch to view analytics.
         </CardContent>
       </Card>
@@ -152,7 +152,7 @@ export default function PartnerDashboardOverviewPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">{activeVenue.name}</h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-[#6B7280]">
             Venue analytics · <span className="tabular-nums">{rangeLabel}</span>
           </p>
         </div>
@@ -219,16 +219,16 @@ export default function PartnerDashboardOverviewPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">
+                <CardTitle className="text-xs font-medium text-[#6B7280]">
                   Total Earnings (PKR)
                 </CardTitle>
-                <DollarSign className="size-4 text-primary" />
+                <DollarSign className="size-4 text-[#B0228C]" />
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold tabular-nums">
                   {formatCurrency(summary?.total_earnings_pkr ?? 0)}
                 </div>
-                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                <p className="mt-1 text-xs tabular-nums text-[#6B7280]">
                   Includes {formatCurrency(summary?.extras_earnings_pkr ?? 0)} add-on extras
                 </p>
               </CardContent>
@@ -236,16 +236,16 @@ export default function PartnerDashboardOverviewPage() {
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">
+                <CardTitle className="text-xs font-medium text-[#6B7280]">
                   Confirmed Bookings
                 </CardTitle>
-                <TrendingUp className="size-4 text-primary" />
+                <TrendingUp className="size-4 text-[#B0228C]" />
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold tabular-nums">
                   {summary?.total_bookings ?? 0}
                 </div>
-                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                <p className="mt-1 text-xs tabular-nums text-[#6B7280]">
                   Avg {formatCurrency(summary?.avg_booking_value_pkr ?? 0)} ·{" "}
                   {summary?.cancelled_bookings ?? 0} cancelled
                 </p>
@@ -254,14 +254,14 @@ export default function PartnerDashboardOverviewPage() {
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">
+                <CardTitle className="text-xs font-medium text-[#6B7280]">
                   Peak Booking Window
                 </CardTitle>
-                <Clock className="size-4 text-primary" />
+                <Clock className="size-4 text-[#B0228C]" />
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold tabular-nums">{peakWindowLabel}</div>
-                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                <p className="mt-1 text-xs tabular-nums text-[#6B7280]">
                   {peakHour.bookings_count} confirmed booking
                   {peakHour.bookings_count === 1 ? "" : "s"} in peak hour
                 </p>
@@ -270,16 +270,16 @@ export default function PartnerDashboardOverviewPage() {
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">
+                <CardTitle className="text-xs font-medium text-[#6B7280]">
                   Active Inventory
                 </CardTitle>
-                <Activity className="size-4 text-primary" />
+                <Activity className="size-4 text-[#B0228C]" />
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold tabular-nums">
                   {summary?.active_units_count ?? 0} operational
                 </div>
-                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                <p className="mt-1 text-xs tabular-nums text-[#6B7280]">
                   {summary?.maintenance_units_count ?? 0} under maintenance
                 </p>
               </CardContent>
@@ -306,8 +306,8 @@ export default function PartnerDashboardOverviewPage() {
                     <Area
                       type="monotone"
                       dataKey="earnings_pkr"
-                      stroke="#10b981"
-                      fill="#10b981"
+                      stroke="#10B981"
+                      fill="#10B981"
                       fillOpacity={0.2}
                     />
                   </AreaChart>
@@ -331,7 +331,7 @@ export default function PartnerDashboardOverviewPage() {
                     />
                     <YAxis tickLine={false} axisLine={false} width={32} allowDecimals={false} />
                     <ChartTooltip content={<ChartTooltipContent />} />
-                    <Bar dataKey="bookings_count" fill="#10b981" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="bookings_count" fill="#10B981" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ChartContainer>
               </CardContent>
@@ -345,7 +345,7 @@ export default function PartnerDashboardOverviewPage() {
               </CardHeader>
               <CardContent>
                 {(data?.category_breakdown ?? []).length === 0 ? (
-                  <p className="py-12 text-center text-sm text-muted-foreground">
+                  <p className="py-12 text-center text-sm text-[#6B7280]">
                     No confirmed revenue in this date range.
                   </p>
                 ) : (
@@ -379,7 +379,7 @@ export default function PartnerDashboardOverviewPage() {
               </CardHeader>
               <CardContent>
                 {(data?.top_resources ?? []).length === 0 ? (
-                  <p className="py-12 text-center text-sm text-muted-foreground">
+                  <p className="py-12 text-center text-sm text-[#6B7280]">
                     No resource bookings recorded in this period.
                   </p>
                 ) : (

@@ -50,7 +50,7 @@ export function NotificationBell({ className }: { className?: string }) {
 
   function handleSelect(notification: NotificationRow) {
     if (!notification.is_read) markRead.mutate(notification.id)
-    if (notification.action_link) router.push(notification.action_link)
+    if (notification.href) router.push(notification.href)
   }
 
   return (
@@ -114,7 +114,7 @@ export function NotificationBell({ className }: { className?: string }) {
                   </span>
                 </div>
                 <p className="line-clamp-2 pl-4 text-xs text-muted-foreground">
-                  {notification.message}
+                  {notification.body}
                 </p>
               </DropdownMenuItem>
             ))}

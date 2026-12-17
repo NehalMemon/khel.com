@@ -59,28 +59,23 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       title: "DASHBOARD",
       items: [
         { href: "/admin", label: "Overview", icon: LayoutDashboard },
-        { href: "/admin?view=analytics", label: "Analytics", icon: BarChart3 },
-        { href: "/admin?view=venues", label: "Venues", icon: Building2 },
+        { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
+        { href: "/admin/venues", label: "Venues", icon: Building2 },
         ...(can("review_applications")
-          ? [{ href: "/admin?status=all", label: "Applications", icon: ClipboardCheck }]
+          ? [
+              {
+                href: "/admin/applications",
+                label: "Applications",
+                icon: ClipboardCheck,
+                badge: pendingCount > 0 ? pendingCount : undefined,
+              },
+            ]
           : []),
       ],
     },
     {
       title: "MANAGEMENT",
       items: [
-        ...(can("review_applications")
-          ? [
-              {
-                href: "/admin?status=pending",
-                label: "Pending Review",
-                icon: ClipboardCheck,
-                badge: pendingCount > 0 ? pendingCount : undefined,
-              },
-              { href: "/admin?status=approved", label: "Approved Venues", icon: CheckCircle2 },
-              { href: "/admin?status=rejected", label: "Rejected Queue", icon: XCircle },
-            ]
-          : []),
         ...(can("view_platform_logs")
           ? [{ href: "/admin/logs", label: "Audit Logs", icon: FileText }]
           : []),

@@ -58,11 +58,11 @@ function readPricingRules(resource: ResourceRow): PricingRule[] {
   if (!Array.isArray(raw)) return []
   return raw
     .filter((item): item is Record<string, Json> => Boolean(item && typeof item === "object" && !Array.isArray(item)))
-    .map((item) => ({
+    .map((item): PricingRule => ({
       id: String(item.id ?? ""),
       resourceId: resource.id,
       name: String(item.name ?? "Rate Rule"),
-      type: item.type === "peak" || item.type === "bundle" ? item.type : "base",
+      type: item.type === "peak" || item.type === "bundle" ? item.type : ("base" as const),
       rate: Number(item.rate ?? 0),
       days: Array.isArray(item.days) ? item.days.map(String) : ["Mon", "Tue", "Wed", "Thu", "Fri"],
       startTime: String(item.startTime ?? "09:00"),

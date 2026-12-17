@@ -1,8 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
-import { useMemo, useState, type ReactNode } from "react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   Bell,
   ChevronLeft,
@@ -17,8 +17,20 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn } from "@/lib/utils"
+
+type NotificationItem = {
+  id: string
+  title: string
+  body: string
+  href: string | null
+  category: string
+  is_read: boolean
+  created_at: string
+}
 
 export type WorkspaceNavItem = {
   href: string
@@ -60,21 +72,91 @@ export function WorkspaceShell({
   children: ReactNode
 }) {
   const pathname = usePathname()
+  const router = useRouter()
   const searchParams = useSearchParams()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [notifications, setNotifications] = useState<NotificationItem[]>([])
+  const [unreadCount, setUnreadCount] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    async function fetchInitial() {
+      try {
+        const { data: sessionData } = await getSupabaseBrowserClient().auth.getSession()
+        const token = sessionData.session?.access_token
+        if (!token || cancelled) return
+        const res = await fetch("/api/notifications", {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as {
+          notifications?: NotificationItem[]
+          unreadCount?: number
+        }
+        if (!cancelled) {
+          setNotifications(data.notifications ?? [])
+          setUnreadCount(data.unreadCount ?? 0)
+        }
+      } catch {
+        // Ignore transient fetch errors
+      }
+    }
+    void fetchInitial()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function markOneRead(item: NotificationItem) {
+    if (!item.is_read) {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n)),
+      )
+      setUnreadCount((c) => Math.max(0, c - 1))
+      const { data: sessionData } = await getSupabaseBrowserClient().auth.getSession()
+      const token = sessionData.session?.access_token
+      if (token) {
+        void fetch(`/api/notifications/${item.id}/read`, {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {})
+      }
+    }
+    setNotifOpen(false)
+    if (item.href) router.push(item.href)
+  }
+
+  async function markAllRead() {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
+    setUnreadCount(0)
+    const { data: sessionData } = await getSupabaseBrowserClient().auth.getSession()
+    const token = sessionData.session?.access_token
+    if (token) {
+      void fetch("/api/notifications/read-all", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {})
+    }
+  }
 
   const currentSearch = searchParams.toString()
   const activeHref = useMemo(() => {
     const allItems = navGroups.flatMap((g) => g.items)
+    // Match exact path including query params (for tabs)
     const currentFull = currentSearch ? `${pathname}?${currentSearch}` : pathname
     const exactFull = allItems.find((item) => item.href === currentFull)
     if (exactFull) return exactFull.href
+    // Match exact pathname (for root routes)
     const exactPath = allItems.find((item) => item.href === pathname)
     if (exactPath) return exactPath.href
+    // Match prefix for nested routes (excluding known dead links)
+    const skippedDeadLinks = "/admin" !== pathname && "/partner/dashboard" !== pathname
     const prefixMatch = allItems.find(
       (item) =>
         !item.href.includes("?") &&
+        skippedDeadLinks &&
         item.href !== "/admin" &&
         item.href !== "/partner/dashboard" &&
         pathname.startsWith(item.href),
@@ -266,16 +348,76 @@ export function WorkspaceShell({
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="relative text-slate-600"
-              aria-label="Notifications"
+            <Popover
+              open={notifOpen}
+              onOpenChange={(open) => {
+                setNotifOpen(open)
+                if (open) void loadNotifications()
+              }}
             >
-              <Bell className="size-4" />
-              <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-[#F75C03]" />
-            </Button>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="relative text-slate-600"
+                  aria-label="Notifications"
+                >
+                  <Bell className="size-4" />
+                  {unreadCount > 0 ? (
+                    <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-[#F75C03] text-[10px] font-bold tabular-nums text-white">
+                      {unreadCount > 9 ? "9+" : unreadCount}
+                    </span>
+                  ) : null}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 border-slate-200 bg-white p-0 text-[#121420]">
+                <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Notifications
+                  </span>
+                  {unreadCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => void markAllRead()}
+                      className="text-xs font-medium text-[#B0228C] hover:underline"
+                    >
+                      Mark all as read
+                    </button>
+                  ) : null}
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  {notifications.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-slate-500">
+                      No notifications yet
+                    </p>
+                  ) : (
+                    notifications.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => void markOneRead(item)}
+                        className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left hover:bg-slate-50"
+                      >
+                        <span
+                          className={cn(
+                            "mt-1.5 size-2 shrink-0 rounded-full",
+                            item.is_read ? "bg-slate-200" : "bg-[#B0228C]",
+                          )}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold">{item.title}</p>
+                          <p className="line-clamp-2 text-[11px] text-slate-500">{item.body}</p>
+                          <p className="mt-1 text-[10px] tabular-nums text-slate-400">
+                            {new Date(item.created_at).toLocaleString("en-PK")}
+                          </p>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
             <Avatar className="size-8 border border-slate-200">
               <AvatarImage src={userAvatar ?? undefined} />
               <AvatarFallback className="bg-[#121420] text-xs text-white">

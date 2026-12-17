@@ -2,6 +2,7 @@ import crypto from "node:crypto"
 import { NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import { sendApplicationApprovedEmail } from "@/lib/email/partner-emails"
+import { emitNotification } from "@/lib/notifications"
 
 function generateTempPassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%"
@@ -109,6 +110,22 @@ export async function POST(
       venueName: app.venue_name,
       temporaryPassword,
     })
+
+    const { data: ownerProf } = await admin
+      .from("profiles")
+      .select("id")
+      .ilike("email", ownerEmail)
+      .maybeSingle()
+
+    if (ownerProf?.id) {
+      await emitNotification({
+        userId: ownerProf.id,
+        title: "Venue Approved!",
+        body: `${app.venue_name} has been approved. Open your Partner Dashboard to finish setup.`,
+        href: "/partner/dashboard",
+        category: "approval",
+      })
+    }
 
     const exposeTempPassword =
       Boolean(temporaryPassword) &&

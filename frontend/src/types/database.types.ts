@@ -191,44 +191,39 @@ export type Database = {
       }
       notifications: {
         Row: {
-          action_link: string | null
+          body: string
+          category: string
           created_at: string
+          href: string | null
           id: string
           is_read: boolean
-          message: string
+          read_at: string | null
           title: string
-          type: Database["public"]["Enums"]["notification_type"]
           user_id: string
         }
         Insert: {
-          action_link?: string | null
+          body: string
+          category?: string
           created_at?: string
+          href?: string | null
           id?: string
           is_read?: boolean
-          message: string
+          read_at?: string | null
           title: string
-          type: Database["public"]["Enums"]["notification_type"]
           user_id: string
         }
         Update: {
-          action_link?: string | null
+          body?: string
+          category?: string
           created_at?: string
+          href?: string | null
           id?: string
           is_read?: boolean
-          message?: string
+          read_at?: string | null
           title?: string
-          type?: Database["public"]["Enums"]["notification_type"]
           user_id?: string
         }
-        Relationships: [
-          {
-            foreignKeyName: "notifications_user_id_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       platform_admin_roles: {
         Row: {

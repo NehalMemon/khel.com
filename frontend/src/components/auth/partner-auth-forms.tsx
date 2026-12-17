@@ -45,7 +45,7 @@ export function PartnerSignInForm({ nextPath = "/partner/overview" }: { nextPath
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           required
-          className="h-11"
+          className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
         />
       </div>
       <div className="grid gap-2">
@@ -59,25 +59,25 @@ export function PartnerSignInForm({ nextPath = "/partner/overview" }: { nextPath
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             required
-            className="h-11 pr-11"
+            className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420] pr-11"
           />
           <button
             type="button"
             aria-label={showPassword ? "Hide password" : "Show password"}
             onClick={() => setShowPassword((value) => !value)}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-2 text-muted-foreground hover:text-foreground"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-2 text-[#6B7280] hover:text-[#121420]"
           >
             {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
           </button>
         </div>
       </div>
-      <Button type="submit" size="lg" className="mt-1 w-full" disabled={mutation.isPending}>
+      <Button type="submit" size="lg" className="mt-1 w-full bg-[#B0228C] text-white hover:bg-[#B0228C]/90">
         {mutation.isPending ? "Signing in…" : "Sign in"}
         {!mutation.isPending ? <ArrowRight /> : null}
       </Button>
-      <p className="text-center text-sm text-muted-foreground">
+      <p className="text-center text-sm text-[#6B7280]">
         New partner?{" "}
-        <Link href="/partner/apply" className="font-semibold text-primary hover:underline">
+        <Link href="/partner/apply" className="font-semibold text-[#B0228C] hover:underline">
           Apply to list your venue
         </Link>
       </p>

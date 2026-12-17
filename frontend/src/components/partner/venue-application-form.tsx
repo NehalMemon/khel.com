@@ -413,13 +413,13 @@ export function VenueApplicationForm() {
           <CheckCircle2 className="size-7" />
         </div>
         <div className="grid gap-2">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#B0228C]">
             Application Submitted
           </p>
           <h2 className="text-2xl font-black tracking-tight text-foreground">
             {submittedVenueName} is under review
           </h2>
-          <p className="text-sm leading-6 text-muted-foreground">
+          <p className="text-sm leading-6 text-[#6B7280]">
             Thank you for applying to partner with khel.com. Verification typically takes{" "}
             <span className="font-semibold text-foreground">24–48 hours</span>. Once approved, we
             will send your partner portal invitation link to{" "}
@@ -444,13 +444,13 @@ export function VenueApplicationForm() {
     <form className="grid gap-6" onSubmit={handleSubmit} noValidate>
       {/* 3-Stage Progress Stepper */}
       <div className="grid gap-3">
-        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+        <div className="flex items-center justify-between text-xs font-medium text-[#6B7280]">
           <span>Step {form.step} of 3</span>
           <span>{STEPS[form.step - 1].title}</span>
         </div>
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F3E8F3]">
           <div
-            className="h-full rounded-full bg-primary transition-all duration-300"
+            className="h-full rounded-full bg-[#B0228C] transition-all duration-300"
             style={{ width: `${(form.step / 3) * 100}%` }}
           />
         </div>
@@ -469,20 +469,20 @@ export function VenueApplicationForm() {
                 className={cn(
                   "flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all",
                   active
-                    ? "border-primary bg-primary/8 text-foreground shadow-xs"
+                    ? "border-[#B0228C] bg-[#B0228C]/8 text-[#121420] shadow-xs"
                     : completed
-                      ? "cursor-pointer border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400"
-                      : "cursor-default border-border bg-muted/30 text-muted-foreground",
+                      ? "cursor-pointer border-emerald-500/40 bg-[#10B981]/10 text-[#10B981] hover:bg-emerald-500/15 dark:text-emerald-400"
+                      : "cursor-default border-border bg-muted/30 text-[#6B7280]",
                 )}
               >
                 <span
                   className={cn(
                     "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold",
                     active
-                      ? "bg-primary text-primary-foreground"
+                      ? "bg-[#B0228C] text-white"
                       : completed
-                        ? "bg-emerald-600 text-white"
-                        : "bg-muted text-muted-foreground",
+                        ? "bg-[#10B981] text-white"
+                        : "bg-muted text-[#6B7280]",
                   )}
                 >
                   {completed ? <Check className="size-3.5" /> : <Icon className="size-3.5" />}
@@ -528,7 +528,7 @@ export function VenueApplicationForm() {
               placeholder="e.g. Front Desk / Booking Manager"
               value={form.applicantName}
               onChange={(event) => updateField("applicantName", event.target.value)}
-              className="h-11"
+              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
             />
           </div>
 
@@ -544,10 +544,10 @@ export function VenueApplicationForm() {
               onBlur={() => validateSingleField(1, "email", form)}
               aria-invalid={Boolean(fieldErrors.email)}
               aria-describedby={fieldErrors.email ? "email-error" : undefined}
-              className="h-11"
+              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
             />
             {fieldErrors.email ? (
-              <p id="email-error" className="text-xs text-destructive">
+              <p id="email-error" className="text-xs text-[#EF4444]">
                 {fieldErrors.email}
               </p>
             ) : null}
@@ -567,10 +567,10 @@ export function VenueApplicationForm() {
                 onBlur={() => validateSingleField(1, "phone", form)}
                 aria-invalid={Boolean(fieldErrors.phone)}
                 aria-describedby={fieldErrors.phone ? "phone-error" : undefined}
-                className="h-11"
+                className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
               />
               {fieldErrors.phone ? (
-                <p id="phone-error" className="text-xs text-destructive">
+                <p id="phone-error" className="text-xs text-[#EF4444]">
                   {fieldErrors.phone}
                 </p>
               ) : null}
@@ -585,7 +585,7 @@ export function VenueApplicationForm() {
                 placeholder="0300-1234567"
                 value={form.businessWhatsapp}
                 onChange={(event) => updateField("businessWhatsapp", event.target.value)}
-                className="h-11"
+                className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
               />
             </div>
           </div>
@@ -605,10 +605,10 @@ export function VenueApplicationForm() {
               onBlur={() => validateSingleField(2, "venueName", form)}
               aria-invalid={Boolean(fieldErrors.venueName)}
               aria-describedby={fieldErrors.venueName ? "venueName-error" : undefined}
-              className="h-11"
+              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
             />
             {fieldErrors.venueName ? (
-              <p id="venueName-error" className="text-xs text-destructive">
+              <p id="venueName-error" className="text-xs text-[#EF4444]">
                 {fieldErrors.venueName}
               </p>
             ) : null}
@@ -634,21 +634,21 @@ export function VenueApplicationForm() {
                     className={cn(
                       "flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all",
                       selected
-                        ? "border-primary bg-primary/10 ring-2 ring-primary/20"
+                        ? "border-primary bg-[#B0228C]/10 ring-2 ring-primary/20"
                         : "border-border bg-background hover:border-primary/40 hover:bg-muted/40",
                     )}
                   >
                     <Icon
                       className={cn(
                         "mt-0.5 size-4 shrink-0",
-                        selected ? "text-primary" : "text-muted-foreground",
+                        selected ? "text-[#B0228C]" : "text-[#6B7280]",
                       )}
                     />
                     <span className="min-w-0">
                       <span className="block text-xs font-semibold text-foreground">
                         {option.label}
                       </span>
-                      <span className="block text-[11px] text-muted-foreground">
+                      <span className="block text-[11px] text-[#6B7280]">
                         {option.hint}
                       </span>
                     </span>
@@ -657,7 +657,7 @@ export function VenueApplicationForm() {
               })}
             </div>
             {fieldErrors.primaryCategory ? (
-              <p className="text-xs text-destructive">{fieldErrors.primaryCategory}</p>
+              <p className="text-xs text-[#EF4444]">{fieldErrors.primaryCategory}</p>
             ) : null}
           </div>
 
@@ -669,8 +669,8 @@ export function VenueApplicationForm() {
                   "text-xs tabular-nums",
                   descriptionLength > MAX_DESCRIPTION_LENGTH ||
                     (descriptionLength > 0 && descriptionLength < MIN_DESCRIPTION_LENGTH)
-                    ? "text-destructive"
-                    : "text-muted-foreground",
+                    ? "text-[#EF4444]"
+                    : "text-[#6B7280]",
                 )}
               >
                 {descriptionLength}/{MAX_DESCRIPTION_LENGTH}
@@ -688,11 +688,11 @@ export function VenueApplicationForm() {
               rows={4}
             />
             {fieldErrors.description ? (
-              <p id="description-error" className="text-xs text-destructive">
+              <p id="description-error" className="text-xs text-[#EF4444]">
                 {fieldErrors.description}
               </p>
             ) : (
-              <p id="description-hint" className="text-xs text-muted-foreground">
+              <p id="description-hint" className="text-xs text-[#6B7280]">
                 Minimum {MIN_DESCRIPTION_LENGTH} characters. Pre-fills your draft venue profile.
               </p>
             )}
@@ -725,7 +725,7 @@ export function VenueApplicationForm() {
               </SelectContent>
             </Select>
             {fieldErrors.city ? (
-              <p className="text-xs text-destructive">{fieldErrors.city}</p>
+              <p className="text-xs text-[#EF4444]">{fieldErrors.city}</p>
             ) : null}
           </div>
 
@@ -739,10 +739,10 @@ export function VenueApplicationForm() {
               onBlur={() => validateSingleField(3, "venueAddress", form)}
               aria-invalid={Boolean(fieldErrors.venueAddress)}
               aria-describedby={fieldErrors.venueAddress ? "venueAddress-error" : undefined}
-              className="h-11"
+              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
             />
             {fieldErrors.venueAddress ? (
-              <p id="venueAddress-error" className="text-xs text-destructive">
+              <p id="venueAddress-error" className="text-xs text-[#EF4444]">
                 {fieldErrors.venueAddress}
               </p>
             ) : null}
@@ -768,10 +768,10 @@ export function VenueApplicationForm() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <Label htmlFor="verificationImages" className="flex items-center gap-1.5">
-                  <ShieldCheck className="size-4 text-primary" />
+                  <ShieldCheck className="size-4 text-[#B0228C]" />
                   Verification photos ({form.verificationImages.length}/{MAX_VERIFICATION_IMAGES})
                 </Label>
-                <p className="mt-1 text-xs text-muted-foreground">
+                <p className="mt-1 text-xs text-[#6B7280]">
                   Upload 1–5 clear photos of your entrance, signage, or courts/rigs.
                 </p>
               </div>
@@ -809,11 +809,11 @@ export function VenueApplicationForm() {
             ) : null}
 
             {fieldErrors.verificationImages ? (
-              <p className="text-xs text-destructive">{fieldErrors.verificationImages}</p>
+              <p className="text-xs text-[#EF4444]">{fieldErrors.verificationImages}</p>
             ) : null}
 
             {form.verificationImages.length === 0 ? (
-              <div className="rounded-xl border border-dashed bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
+              <div className="rounded-xl border border-dashed bg-muted/20 px-4 py-6 text-center text-xs text-[#6B7280]">
                 No verification photos uploaded yet. At least 1 photo is required for admin review.
               </div>
             ) : (

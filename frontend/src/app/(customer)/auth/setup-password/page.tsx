@@ -59,13 +59,13 @@ export default function SetupPasswordPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4 py-12 text-[#121420]">
-      <Card className="w-full max-w-md border-slate-200 bg-white">
+      <Card className="w-full max-w-md border border-slate-200 bg-[#FFFFFF]">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-xl">
             <KeyRound className="size-5 text-[#B0228C]" />
             Set Your Password
           </CardTitle>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-[#6B7280]">
             Create a personal password before accessing your Partner Dashboard.
           </p>
         </CardHeader>

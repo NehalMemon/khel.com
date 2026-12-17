@@ -2,6 +2,7 @@ import crypto from "node:crypto"
 import { NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import { sendApplicationReceivedEmail } from "@/lib/email/partner-emails"
+import { notifyPlatformAdmins } from "@/lib/notifications"
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -74,6 +75,13 @@ export async function GET(request: Request) {
       city: app.city,
     })
   }
+
+  await notifyPlatformAdmins({
+    title: "New verified venue application",
+    body: `${app.venue_name} is ready for review.`,
+    href: "/admin/applications",
+    category: "application",
+  })
 
   return NextResponse.json({ verified: true, venueName: app.venue_name })
 }
