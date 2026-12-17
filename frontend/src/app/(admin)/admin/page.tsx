@@ -139,16 +139,32 @@ export default function AdminApplicationsPage() {
     setError(null)
     setNotice(null)
     try {
-      await approveMutation.mutateAsync({
-        applicationId: selected.id,
-        notes: notes.trim() || undefined,
-      })
-      void fetch("/api/admin/applications/notify", {
+      const { getSupabaseBrowserClient } = await import("@/lib/supabase-browser")
+      const { data: sessionData } = await getSupabaseBrowserClient().auth.getSession()
+      const token = sessionData.session?.access_token
+      const res = await fetch(`/api/admin/applications/${selected.id}/approve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ applicationId: selected.id, status: "approved" }),
-      }).catch(() => {})
-      setNotice(`Approved "${selected.venue_name}" and created draft venue.`)
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ notes: notes.trim() || undefined }),
+      })
+      const payload = (await res.json()) as {
+        venueId?: string
+        email?: string
+        temporaryPassword?: string
+        error?: string
+      }
+      if (!res.ok) {
+        throw new Error(payload.error || "Approval failed.")
+      }
+      void appsQuery.refetch()
+      setNotice(
+        payload.temporaryPassword
+          ? `Approved "${selected.venue_name}". Dev temp password for ${payload.email}: ${payload.temporaryPassword}`
+          : `Approved "${selected.venue_name}" and created draft venue.`,
+      )
       setSelected(null)
       setNotes("")
     } catch (err) {

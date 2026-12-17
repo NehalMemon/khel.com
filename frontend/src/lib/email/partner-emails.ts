@@ -99,23 +99,46 @@ export async function sendApplicationReceivedEmail(
   )
 }
 
+export async function sendApplicationVerificationEmail(
+  params: { to: string; venueName: string; verifyUrl: string },
+  resendFactory?: (apiKey: string) => ResendLike,
+): Promise<EmailSendResult> {
+  const html = wrapBrandHtml(
+    "Confirm your email for Khel.com",
+    `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">Thank you for applying to list <strong>${escapeHtml(params.venueName)}</strong> on Khel.com.</p>
+     <p style="margin:0 0 18px;line-height:1.6;color:#a1a1aa;">Click the button below to verify your email address and submit your application to our review queue.</p>
+     <p style="margin:0 0 16px;">
+       <a href="${params.verifyUrl}" style="display:inline-block;padding:10px 18px;background-color:#B0228C;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Verify Email & Submit Application</a>
+     </p>
+     <p style="margin:0;font-size:12px;color:#a1a1aa;">This link expires in 24 hours.</p>`,
+  )
+  return sendPartnerEmail(
+    { to: params.to, subject: `Confirm your email for Khel.com`, html },
+    resendFactory,
+  )
+}
+
 export async function sendApplicationApprovedEmail(
-  params: { to: string; venueName: string },
+  params: { to: string; venueName: string; temporaryPassword?: string },
   resendFactory?: (apiKey: string) => ResendLike,
 ): Promise<EmailSendResult> {
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "")
-  const encodedEmail = encodeURIComponent(params.to)
-  const signupUrl = `${appUrl}/signup?email=${encodedEmail}&next=/partner/dashboard`
   const loginUrl = `${appUrl}/login?next=/partner/dashboard`
+  const credsHtml = params.temporaryPassword
+    ? `<div style="margin:0 0 16px;padding:12px 14px;background-color:#121420;border:1px solid rgba(255,255,255,0.12);border-radius:8px;font-size:13px;line-height:1.6;">
+         <div><strong>Login Email:</strong> ${escapeHtml(params.to)}</div>
+         <div><strong>Temporary Password:</strong> <code style="color:#75E4B3;">${escapeHtml(params.temporaryPassword)}</code></div>
+         <div style="margin-top:6px;color:#a1a1aa;">You will be required to set your own password on first login.</div>
+       </div>`
+    : `<p style="margin:0 0 18px;line-height:1.6;color:#a1a1aa;">Sign in with <strong>${escapeHtml(params.to)}</strong> to access your Partner Dashboard.</p>`
 
   const html = wrapBrandHtml(
     "Your venue has been approved!",
     `<p style="margin:0 0 12px;line-height:1.6;color:#d4d4d8;">Great news — <strong>${escapeHtml(params.venueName)}</strong> has been approved on Khel.com.</p>
-     <p style="margin:0 0 18px;line-height:1.6;color:#a1a1aa;">Sign up or sign in with <strong>${escapeHtml(params.to)}</strong> to automatically claim your venue and unlock your Partner Dashboard.</p>
-     <p style="margin:0 0 16px;">
-       <a href="${signupUrl}" style="display:inline-block;padding:10px 18px;background-color:#B0228C;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Claim Venue & Open Dashboard</a>
-     </p>
-     <p style="margin:0;font-size:13px;color:#a1a1aa;">Already have an account? <a href="${loginUrl}" style="color:#B0228C;">Sign in here</a>.</p>`,
+     ${credsHtml}
+     <p style="margin:0;">
+       <a href="${loginUrl}" style="display:inline-block;padding:10px 18px;background-color:#B0228C;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Sign In to Partner Dashboard</a>
+     </p>`,
   )
   return sendPartnerEmail(
     { to: params.to, subject: `Approved: ${params.venueName} is ready on Khel.com`, html },

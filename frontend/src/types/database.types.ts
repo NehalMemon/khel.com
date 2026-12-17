@@ -948,7 +948,11 @@ export type Database = {
       }
     }
     Enums: {
-      application_status: "pending" | "approved" | "rejected"
+      application_status:
+        | "awaiting_email_verification"
+        | "pending"
+        | "approved"
+        | "rejected"
       booking_status:
         | "pending"
         | "confirmed"

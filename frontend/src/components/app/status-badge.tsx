@@ -16,6 +16,7 @@ type StatusValue =
   | VenueStatus
   | UserRole
   | SubscriptionTier
+  | "awaiting_email_verification"
 
 const labels: Record<StatusValue, string> = {
   confirmed: "Confirmed",
@@ -24,6 +25,7 @@ const labels: Record<StatusValue, string> = {
   cancelled_by_venue: "Cancelled by venue",
   no_show: "No show",
   pending: "Pending",
+  awaiting_email_verification: "Awaiting Verification",
   paid: "Paid",
   failed: "Failed",
   refunded: "Refunded",
@@ -61,6 +63,7 @@ const classes: Record<StatusValue, string> = {
   cancelled_by_venue: "border-border bg-muted text-muted-foreground",
   no_show: "border-warning/25 bg-warning/10 text-warning",
   pending: "border-warning/25 bg-warning/10 text-warning",
+  awaiting_email_verification: "border-warning/25 bg-warning/10 text-warning",
   paid: "border-slot-available-line bg-slot-available-soft text-success",
   failed: "border-destructive/25 bg-destructive/10 text-destructive",
   refunded: "border-info/25 bg-info/10 text-info",

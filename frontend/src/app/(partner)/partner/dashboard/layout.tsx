@@ -1,7 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import type { ReactNode } from "react"
+import { useRouter } from "next/navigation"
+import { useEffect, type ReactNode } from "react"
 import {
   BarChart3,
   Building2,
@@ -35,9 +36,20 @@ import {
 import { useMyLatestApplication } from "@/hooks/use-admin-data"
 
 function DashboardShell({ children }: { children: ReactNode }) {
+  const router = useRouter()
   const { user, profile, isAuthenticated, isLoading: authLoading, signOut } = useAuth()
   const { venues, activeVenue, setActiveVenueId, isLoading, isOwner, roleName, can } =
     useVenuePermissions()
+
+  const mustChangePassword = Boolean(
+    (profile as { must_change_password?: boolean } | null)?.must_change_password,
+  )
+
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && mustChangePassword) {
+      router.replace("/auth/setup-password")
+    }
+  }, [authLoading, isAuthenticated, mustChangePassword, router])
 
   const latestAppQuery = useMyLatestApplication(
     !isLoading && isAuthenticated && venues.length === 0 ? (user?.email ?? null) : null,

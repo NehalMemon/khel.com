@@ -1,7 +1,8 @@
+import crypto from "node:crypto"
 import { NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import { checkRateLimit, validateAntiSpam } from "@/lib/anti-spam"
-import { sendApplicationReceivedEmail } from "@/lib/email/partner-emails"
+import { sendApplicationVerificationEmail } from "@/lib/email/partner-emails"
 
 const ipHits = new Map<string, number[]>()
 const emailHits = new Map<string, number[]>()
@@ -49,6 +50,10 @@ export async function POST(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     })
 
+    const rawToken = crypto.randomBytes(32).toString("base64url")
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex")
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+
     const { data, error } = await supabase
       .from("venue_applications")
       .insert({
@@ -69,8 +74,11 @@ export async function POST(request: Request) {
         latitude: body.latitude ?? null,
         longitude: body.longitude ?? null,
         verification_images: body.verification_images ?? [],
+        status: "awaiting_email_verification",
+        verification_token_hash: tokenHash,
+        verification_expires_at: expiresAt,
       })
-      .select("id, venue_name, city")
+      .select("id, venue_name")
       .single()
 
     if (error || !data) {
@@ -80,24 +88,31 @@ export async function POST(request: Request) {
       )
     }
 
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "")
+    const verifyUrl = `${appUrl}/partner/verify?id=${encodeURIComponent(data.id)}&token=${encodeURIComponent(rawToken)}`
+
     if (targetEmail) {
-      const emailRes = await sendApplicationReceivedEmail({
+      await sendApplicationVerificationEmail({
         to: targetEmail,
         venueName: String(data.venue_name),
-        city: data.city as string | null,
+        verifyUrl,
       })
-      if (emailRes.status === "sent") {
-        await supabase
-          .from("venue_applications")
-          .update({
-            last_notified_status: "pending",
-            last_notified_at: new Date().toISOString(),
-          })
-          .eq("id", data.id)
-      }
     }
 
-    return NextResponse.json({ id: data.id }, { status: 201 })
+    const devVerifyUrl =
+      process.env.NODE_ENV !== "production" && !process.env.RESEND_API_KEY?.trim()
+        ? verifyUrl
+        : undefined
+
+    return NextResponse.json(
+      {
+        id: data.id,
+        applicationId: data.id,
+        email: targetEmail,
+        ...(devVerifyUrl ? { devVerifyUrl } : {}),
+      },
+      { status: 201 },
+    )
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Invalid request." },

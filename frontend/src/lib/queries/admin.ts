@@ -395,6 +395,7 @@ export async function fetchPlatformApplications(): Promise<VenueApplicationRow[]
     .select(
       "id, applicant_name, email, phone, business_whatsapp, cnic, venue_name, primary_category, description, venue_address, city, latitude, longitude, verification_images, status, admin_notes, rejection_reason, created_at, updated_at",
     )
+    .neq("status", "awaiting_email_verification")
     .order("created_at", { ascending: false })
   handleError(error)
   return (data ?? []) as VenueApplicationRow[]
