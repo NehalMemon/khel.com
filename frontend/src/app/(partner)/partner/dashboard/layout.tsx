@@ -182,7 +182,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
           ? [{ href: "/partner/dashboard/resources", label: "Resources & Courts", icon: Layers }]
           : []),
         ...(can("apply_manual_discount") || can("manage_zones")
-          ? [{ href: "/partner?tab=extras", label: "Pricing & Add-ons", icon: Tag }]
+          ? [{ href: "/partner/dashboard/pricing", label: "Pricing & Add-ons", icon: Tag }]
           : []),
       ],
     },
