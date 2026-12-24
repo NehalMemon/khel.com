@@ -14,13 +14,17 @@ import { useAllBookings, useAllVenues, usePlatformApplications } from "@/hooks/u
 import { formatCurrency } from "@/lib/utils"
 
 const chartConfig: ChartConfig = {
-  count: { label: "Records", color: "#B0228C" },
+  count: { label: "Records", color: "var(--primary)" },
 }
 
 export default function AdminAnalyticsPage() {
-  const venues = useAllVenues().data ?? []
-  const bookings = useAllBookings().data ?? []
-  const apps = usePlatformApplications().data ?? []
+  const venuesQuery = useAllVenues()
+  const bookingsQuery = useAllBookings()
+  const appsQuery = usePlatformApplications()
+
+  const venues = useMemo(() => venuesQuery.data ?? [], [venuesQuery.data])
+  const bookings = useMemo(() => bookingsQuery.data ?? [], [bookingsQuery.data])
+  const apps = useMemo(() => appsQuery.data ?? [], [appsQuery.data])
 
   const totalRevenue = useMemo(
     () =>
@@ -43,41 +47,41 @@ export default function AdminAnalyticsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-[#121420]">
-          <BarChart3 className="size-5 text-[#B0228C]" />
+        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-foreground">
+          <BarChart3 className="size-5 text-primary" />
           Platform Analytics
         </h1>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-muted-foreground">
           Live platform-wide metrics from Supabase.
         </p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="border-slate-200 bg-white text-[#121420]">
+        <Card className="border-border bg-card text-foreground">
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-slate-500">Confirmed Revenue</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">Confirmed Revenue</CardTitle>
           </CardHeader>
           <CardContent className="text-2xl font-bold tabular-nums">
             {formatCurrency(totalRevenue)}
           </CardContent>
         </Card>
-        <Card className="border-slate-200 bg-white text-[#121420]">
+        <Card className="border-border bg-card text-foreground">
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-slate-500">Published Venues</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">Published Venues</CardTitle>
           </CardHeader>
           <CardContent className="text-2xl font-bold tabular-nums">
             {venues.filter((v) => v.status === "published").length}
           </CardContent>
         </Card>
-        <Card className="border-slate-200 bg-white text-[#121420]">
+        <Card className="border-border bg-card text-foreground">
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-slate-500">Total Bookings</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">Total Bookings</CardTitle>
           </CardHeader>
           <CardContent className="text-2xl font-bold tabular-nums">{bookings.length}</CardContent>
         </Card>
       </div>
 
-      <Card className="border-slate-200 bg-white text-[#121420]">
+      <Card className="border-border bg-card text-foreground">
         <CardHeader>
           <CardTitle className="text-base">Platform Volume Breakdown</CardTitle>
         </CardHeader>
@@ -88,7 +92,7 @@ export default function AdminAnalyticsPage() {
               <XAxis dataKey="label" tickLine={false} axisLine={false} />
               <YAxis tickLine={false} axisLine={false} allowDecimals={false} />
               <ChartTooltip content={<ChartTooltipContent />} />
-              <Bar dataKey="count" fill="#B0228C" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="count" fill="var(--primary)" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ChartContainer>
         </CardContent>

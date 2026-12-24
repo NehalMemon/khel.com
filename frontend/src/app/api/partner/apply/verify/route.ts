@@ -1,10 +1,11 @@
 import crypto from "node:crypto"
 import { NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
 import { sendApplicationReceivedEmail } from "@/lib/email/partner-emails"
 import { notifyPlatformAdmins } from "@/lib/notifications"
+import { createSupabaseAdminClient, getMissingConfigResponse } from "@/lib/supabase-admin"
 
 export async function GET(request: Request) {
+  const referenceId = crypto.randomUUID()
   const { searchParams } = new URL(request.url)
   const id = searchParams.get("id")?.trim()
   const token = searchParams.get("token")?.trim()
@@ -13,15 +14,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Missing verification parameters." }, { status: 400 })
   }
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) {
-    return NextResponse.json({ error: "Supabase service role not configured." }, { status: 500 })
+  const supabase = createSupabaseAdminClient()
+  if (!supabase) {
+    return getMissingConfigResponse(referenceId, "partner/apply/verify", true)
   }
-
-  const supabase = createClient(url, key, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
 
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex")
   const nowIso = new Date().toISOString()

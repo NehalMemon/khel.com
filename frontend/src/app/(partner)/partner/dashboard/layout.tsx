@@ -4,29 +4,24 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, type ReactNode } from "react"
 import {
-  BarChart3,
   Building2,
   CalendarCheck2,
+  Clock,
   FileText,
   Layers,
   LayoutDashboard,
   Settings,
   ShieldAlert,
   Tag,
+  UserCircle2,
   Users,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/components/auth/auth-provider"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { WorkspaceShell, type WorkspaceNavGroup } from "@/components/layout/workspace-shell"
 import { VenueMapPicker } from "@/components/partner/venue-map-picker"
 import {
@@ -34,12 +29,21 @@ import {
   useVenuePermissions,
 } from "@/components/partner/venue-permissions-provider"
 import { useMyLatestApplication } from "@/hooks/use-admin-data"
+import { getBrandInitials } from "@/lib/partner-branches"
 
 function DashboardShell({ children }: { children: ReactNode }) {
   const router = useRouter()
   const { user, profile, isAuthenticated, isLoading: authLoading, signOut } = useAuth()
-  const { venues, activeVenue, setActiveVenueId, isLoading, isOwner, roleName, can } =
-    useVenuePermissions()
+  const {
+    venues,
+    brandProfile,
+    isLoading,
+    isOwner,
+    roleName,
+    can,
+    accessError,
+    clearAccessError,
+  } = useVenuePermissions()
 
   const mustChangePassword = Boolean(
     (profile as { must_change_password?: boolean } | null)?.must_change_password,
@@ -57,7 +61,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
 
   if (authLoading || isLoading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] p-6">
+      <div className="min-h-screen bg-background p-6">
         <div className="mx-auto max-w-7xl space-y-6">
           <Skeleton className="h-12 w-72" />
           <div className="grid gap-4 md:grid-cols-4">
@@ -103,7 +107,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
             <CardHeader>
               <div className="flex items-center justify-between gap-2">
                 <CardTitle>Application Under Review</CardTitle>
-                <Badge className="bg-[#F75C03] text-white">Pending</Badge>
+                <Badge className="bg-primary text-primary-foreground">Pending</Badge>
               </div>
             </CardHeader>
             <CardContent className="space-y-4 text-sm">
@@ -140,7 +144,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
                   app.admin_notes ??
                   "Please update your venue details and resubmit."}
               </p>
-              <Button asChild className="bg-[#B0228C] text-white hover:bg-[#B0228C]/90">
+              <Button asChild className="bg-primary text-primary-foreground hover:bg-primary/90">
                 <Link href="/partner/apply">Update & Resubmit Application</Link>
               </Button>
             </CardContent>
@@ -155,7 +159,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
         <p className="mt-2 text-sm text-muted-foreground">
           Submit a venue application to unlock the Partner Admin Dashboard.
         </p>
-        <Button asChild className="mt-6 bg-[#B0228C] text-white hover:bg-[#B0228C]/90">
+        <Button asChild className="mt-6 bg-primary text-primary-foreground hover:bg-primary/90">
           <Link href="/partner/apply">Apply to List Your Venue</Link>
         </Button>
       </div>
@@ -164,70 +168,63 @@ function DashboardShell({ children }: { children: ReactNode }) {
 
   const navGroups: WorkspaceNavGroup[] = [
     {
-      title: "DASHBOARD",
       items: [
         { href: "/partner/dashboard", label: "Overview", icon: LayoutDashboard },
-        ...(can("view_analytics")
-          ? [{ href: "/partner/dashboard?tab=analytics", label: "Analytics", icon: BarChart3 }]
-          : []),
         ...(can("manage_bookings")
-          ? [{ href: "/partner?tab=bookings", label: "Bookings", icon: CalendarCheck2 }]
+          ? [{ href: "/partner/dashboard/bookings", label: "Bookings", icon: CalendarCheck2 }]
           : []),
-      ],
-    },
-    {
-      title: "OPERATIONS",
-      items: [
+        ...(can("edit_venue_profile")
+          ? [
+              { href: "/partner/dashboard/venues", label: "Venues", icon: Building2 },
+              { href: "/partner/dashboard/hours", label: "Operating Timings", icon: Clock },
+            ]
+          : []),
         ...(can("manage_zones") || can("toggle_maintenance")
-          ? [{ href: "/partner/dashboard/resources", label: "Resources & Courts", icon: Layers }]
+          ? [{ href: "/partner/dashboard/resources", label: "Venue Layout", icon: Layers }]
           : []),
         ...(can("apply_manual_discount") || can("manage_zones")
           ? [{ href: "/partner/dashboard/pricing", label: "Pricing & Add-ons", icon: Tag }]
           : []),
-      ],
-    },
-    {
-      title: "MANAGEMENT",
-      items: [
         ...(can("manage_team")
           ? [{ href: "/partner/dashboard/team", label: "Staff & Roles", icon: Users }]
           : []),
         ...(can("view_logs")
           ? [{ href: "/partner/dashboard/logs", label: "Audit Logs", icon: FileText }]
           : []),
-        ...(can("edit_venue_profile")
-          ? [{ href: "/partner?tab=venue", label: "Venue Settings", icon: Settings }]
-          : []),
+        { href: "/partner/dashboard/settings", label: "Settings", icon: Settings },
+        { href: "/partner/dashboard/profile", label: "Profile", icon: UserCircle2 },
       ],
     },
   ].filter((group) => group.items.length > 0)
 
-  const branchSwitcher = (
-    <Select value={activeVenue?.id ?? ""} onValueChange={setActiveVenueId}>
-      <SelectTrigger className="h-9 w-full border-slate-200 bg-white text-xs text-[#121420]">
-        <SelectValue placeholder="Select branch" />
-      </SelectTrigger>
-      <SelectContent>
-        {venues.map((v) => (
-          <SelectItem key={v.id} value={v.id}>
-            {v.name} ({v.status})
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+  const resolvedAvatar = brandProfile.brandAvatarUrl || profile?.avatar_url || null
+  const resolvedInitials = getBrandInitials(
+    brandProfile.brandName,
+    profile?.name ?? user?.email,
   )
 
   return (
     <WorkspaceShell
       workspaceTitle={isOwner ? "Partner Owner" : `Venue Staff — ${roleName}`}
-      userName={profile?.name ?? user?.email}
+      userName={brandProfile.brandName || profile?.name || user?.email}
       userEmail={user?.email}
-      userAvatar={profile?.avatar_url}
+      userAvatar={resolvedAvatar}
+      avatarAlt={`${brandProfile.brandName || "Brand"} avatar`}
+      avatarInitials={resolvedInitials}
       roleLabel={roleName}
-      contextSlot={branchSwitcher}
       navGroups={navGroups}
       onSignOut={() => void signOut()}
     >
+      {accessError ? (
+        <div className="mb-4">
+          <ErrorAlert
+            error={accessError}
+            title="Branch access restricted"
+            operation={accessError.operation}
+            onDismiss={clearAccessError}
+          />
+        </div>
+      ) : null}
       {children}
     </WorkspaceShell>
   )

@@ -1,8 +1,8 @@
 import crypto from "node:crypto"
 import { NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
 import { sendApplicationApprovedEmail } from "@/lib/email/partner-emails"
 import { emitNotification } from "@/lib/notifications"
+import { requirePlatformAdmin } from "@/lib/supabase-admin"
 
 function generateTempPassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%"
@@ -18,34 +18,15 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requirePlatformAdmin(request, "manage_applications", {
+    scope: "admin/applications/approve",
+  })
+  if (!auth.ok) return auth.response
+  const { callerClient: userClient, adminClient: admin } = auth
+
   try {
     const { id: applicationId } = await context.params
     const body = (await request.json().catch(() => ({}))) as { notes?: string }
-
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-    if (!url || !serviceKey || !anonKey) {
-      return NextResponse.json({ error: "Supabase is not configured." }, { status: 500 })
-    }
-
-    const authHeader = request.headers.get("authorization") ?? ""
-    const userClient = createClient(url, anonKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-      global: authHeader ? { headers: { Authorization: authHeader } } : undefined,
-    })
-
-    const { data: adminCtx } = await userClient.rpc("get_my_platform_admin_context")
-    const perms = Array.isArray((adminCtx as { permissions?: string[] } | null)?.permissions)
-      ? ((adminCtx as { permissions: string[] }).permissions)
-      : []
-    if (!perms.includes("review_applications")) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 403 })
-    }
-
-    const admin = createClient(url, serviceKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
 
     const { data: app, error: appErr } = await admin
       .from("venue_applications")

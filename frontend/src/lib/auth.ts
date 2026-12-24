@@ -1,5 +1,6 @@
 import type { Session } from "@supabase/supabase-js"
 import type { Database, UserRole } from "@/lib/database.types"
+import { AppError, normalizeError } from "@/lib/errors"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
 import { getAuthErrorMessage, normalizePhone, MIN_PASSWORD_LENGTH } from "@/lib/utils"
 
@@ -32,12 +33,42 @@ export async function getSession(): Promise<Session | null> {
 }
 
 export async function signIn(input: SignInInput) {
-  if (!isSupabaseConfigured()) throw new Error("Connect Supabase before signing in.")
+  if (!isSupabaseConfigured()) {
+    throw new AppError({
+      code: "SERVICE_UNAVAILABLE",
+      source: "supabase_auth",
+      operation: "sign_in",
+      userMessage: "Connect Supabase before signing in.",
+      retryable: false,
+    })
+  }
   const { data, error } = await getSupabaseBrowserClient().auth.signInWithPassword({
     email: input.email.trim(),
     password: input.password,
   })
-  if (error) throw new Error(getAuthErrorMessage(error.message))
+  if (error) {
+    const normalized = normalizeError(error, {
+      source: "supabase_auth",
+      operation: "sign_in",
+      fallbackMessage: getAuthErrorMessage(error.message),
+    })
+    const friendlyMessage =
+      normalized.code === "SERVICE_UNAVAILABLE"
+        ? normalized.userMessage
+        : getAuthErrorMessage(error.message)
+    throw new AppError({
+      code: normalized.code,
+      source: "supabase_auth",
+      operation: "sign_in",
+      httpStatus: normalized.httpStatus,
+      providerCode: normalized.providerCode,
+      requestId: normalized.requestId,
+      userMessage: friendlyMessage,
+      devMessage: normalized.devMessage,
+      retryable: normalized.retryable,
+      cause: error,
+    })
+  }
   return data
 }
 
@@ -89,10 +120,14 @@ export function homePathForRole(role: UserRole | null | undefined): string {
     case "admin":
       return "/admin"
     case "venue_owner":
-      return "/partner/overview"
+      return "/partner/dashboard"
     default:
       return "/"
   }
+}
+
+export function isAdminRole(role: UserRole | null | undefined): boolean {
+  return role === "admin" || role === "super_admin"
 }
 
 export type DatabaseClient = ReturnType<typeof getSupabaseBrowserClient>

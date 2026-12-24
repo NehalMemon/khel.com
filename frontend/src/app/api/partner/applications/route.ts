@@ -1,8 +1,12 @@
 import crypto from "node:crypto"
 import { NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
 import { checkRateLimit, validateAntiSpam } from "@/lib/anti-spam"
 import { sendApplicationVerificationEmail } from "@/lib/email/partner-emails"
+import {
+  createSupabaseAdminClient,
+  createSupabaseCallerClient,
+  getMissingConfigResponse,
+} from "@/lib/supabase-admin"
 
 const ipHits = new Map<string, number[]>()
 const emailHits = new Map<string, number[]>()
@@ -11,6 +15,7 @@ const ONE_HOUR_MS = 60 * 60 * 1000
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 export async function POST(request: Request) {
+  const referenceId = crypto.randomUUID()
   try {
     const body = (await request.json()) as Record<string, unknown>
 
@@ -40,15 +45,10 @@ export async function POST(request: Request) {
       )
     }
 
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-    if (!url || !key) {
-      return NextResponse.json({ error: "Supabase is not configured." }, { status: 500 })
+    const supabase = createSupabaseAdminClient() ?? createSupabaseCallerClient("")
+    if (!supabase) {
+      return getMissingConfigResponse(referenceId, "partner/applications", false)
     }
-
-    const supabase = createClient(url, key, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
 
     const rawToken = crypto.randomBytes(32).toString("base64url")
     const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex")
@@ -57,23 +57,25 @@ export async function POST(request: Request) {
     const { data, error } = await supabase
       .from("venue_applications")
       .insert({
-        applicant_name: body.applicant_name,
-        applicant_user_id: body.applicant_user_id ?? null,
-        applicant_email: body.applicant_email ?? body.email,
-        business_email: body.business_email ?? body.email,
-        business_phone: body.business_phone ?? body.phone,
-        email: body.email,
-        phone: body.phone,
-        business_whatsapp: body.business_whatsapp ?? null,
+        applicant_name: String(body.applicant_name ?? ""),
+        applicant_user_id: typeof body.applicant_user_id === "string" ? body.applicant_user_id : null,
+        applicant_email: String(body.applicant_email ?? body.email ?? ""),
+        business_email: String(body.business_email ?? body.email ?? ""),
+        business_phone: String(body.business_phone ?? body.phone ?? ""),
+        email: String(body.email ?? ""),
+        phone: String(body.phone ?? ""),
+        business_whatsapp: typeof body.business_whatsapp === "string" ? body.business_whatsapp : null,
         cnic: null,
-        venue_name: body.venue_name,
-        primary_category: body.primary_category ?? null,
-        description: body.description ?? null,
-        city: body.city ?? null,
-        venue_address: body.venue_address,
-        latitude: body.latitude ?? null,
-        longitude: body.longitude ?? null,
-        verification_images: body.verification_images ?? [],
+        venue_name: String(body.venue_name ?? ""),
+        primary_category: typeof body.primary_category === "string" ? body.primary_category : null,
+        description: typeof body.description === "string" ? body.description : null,
+        city: typeof body.city === "string" ? body.city : null,
+        venue_address: String(body.venue_address ?? ""),
+        latitude: typeof body.latitude === "number" ? body.latitude : null,
+        longitude: typeof body.longitude === "number" ? body.longitude : null,
+        verification_images: Array.isArray(body.verification_images)
+          ? body.verification_images.filter((v): v is string => typeof v === "string")
+          : [],
         status: "awaiting_email_verification",
         verification_token_hash: tokenHash,
         verification_expires_at: expiresAt,

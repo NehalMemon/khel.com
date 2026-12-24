@@ -61,9 +61,9 @@ function VerifyContent() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             {state.status === "loading" ? (
-              <LoaderCircle className="size-5 animate-spin text-[#B0228C]" />
+              <LoaderCircle className="size-5 animate-spin text-primary" />
             ) : state.status === "success" ? (
-              <CheckCircle2 className="size-5 text-[#75E4B3]" />
+              <CheckCircle2 className="size-5 text-success" />
             ) : (
               <XCircle className="size-5 text-destructive" />
             )}
@@ -84,7 +84,7 @@ function VerifyContent() {
               <Link href="/">Back to Home</Link>
             </Button>
             {state.status === "error" ? (
-              <Button asChild className="bg-[#B0228C] text-white hover:bg-[#B0228C]/90">
+              <Button asChild className="bg-primary text-primary-foreground hover:bg-primary/90">
                 <Link href="/partner/apply">Return to Application</Link>
               </Button>
             ) : null}

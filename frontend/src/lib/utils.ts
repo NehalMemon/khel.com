@@ -144,13 +144,10 @@ export function slugify(value: string): string {
     .slice(0, 80)
 }
 
+import { normalizeError } from "@/lib/errors/normalize"
+
 export function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = error.message
-    if (typeof message === "string") return message
-  }
-  return "Something went wrong. Please try again."
+  return normalizeError(error, { log: false }).userMessage
 }
 
 /** Human-readable message for the `hold_slot` RPC's three known exceptions. */

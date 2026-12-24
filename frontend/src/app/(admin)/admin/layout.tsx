@@ -1,17 +1,16 @@
 "use client"
 
 import Link from "next/link"
-import type { ReactNode } from "react"
+import { useRouter } from "next/navigation"
+import { useEffect, type ReactNode } from "react"
 import {
   BarChart3,
   Building2,
-  CheckCircle2,
   ClipboardCheck,
   FileText,
   LayoutDashboard,
   ShieldAlert,
   Users,
-  XCircle,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -20,13 +19,24 @@ import { WorkspaceShell, type WorkspaceNavGroup } from "@/components/layout/work
 import { useMyPlatformAdminContext, usePlatformApplications } from "@/hooks/use-admin-data"
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
+  const router = useRouter()
   const { user, profile, isAuthenticated, isLoading: authLoading, signOut } = useAuth()
   const ctxQuery = useMyPlatformAdminContext(isAuthenticated)
   const appsQuery = usePlatformApplications()
 
-  if (authLoading || (isAuthenticated && ctxQuery.isPending)) {
+  const mustChangePassword = Boolean(
+    (profile as { must_change_password?: boolean } | null)?.must_change_password,
+  )
+
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && mustChangePassword) {
+      router.replace("/auth/setup-password")
+    }
+  }, [authLoading, isAuthenticated, mustChangePassword, router])
+
+  if (authLoading || (isAuthenticated && ctxQuery.isPending) || mustChangePassword) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] p-6">
+      <div className="min-h-screen bg-background p-6">
         <div className="mx-auto max-w-7xl space-y-4">
           <Skeleton className="h-10 w-64" />
           <Skeleton className="h-64 w-full" />
@@ -59,9 +69,13 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       title: "DASHBOARD",
       items: [
         { href: "/admin", label: "Overview", icon: LayoutDashboard },
-        { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
-        { href: "/admin/venues", label: "Venues", icon: Building2 },
-        ...(can("review_applications")
+        ...(can("view_analytics")
+          ? [{ href: "/admin/analytics", label: "Analytics", icon: BarChart3 }]
+          : []),
+        ...(can("view_venues") || can("manage_venues")
+          ? [{ href: "/admin/venues", label: "Venues", icon: Building2 }]
+          : []),
+        ...(can("manage_applications") || can("review_applications")
           ? [
               {
                 href: "/admin/applications",
@@ -76,7 +90,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     {
       title: "MANAGEMENT",
       items: [
-        ...(can("view_platform_logs")
+        ...(can("view_audit_logs") || can("view_platform_logs")
           ? [{ href: "/admin/logs", label: "Audit Logs", icon: FileText }]
           : []),
       ],
@@ -84,8 +98,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     {
       title: "SETTINGS",
       items: [
-        ...(can("manage_platform_admins")
-          ? [{ href: "/admin/team", label: "Admin Roles", icon: Users }]
+        ...(can("manage_roles") || can("manage_platform_admins")
+          ? [{ href: "/admin/roles", label: "Admin Roles", icon: Users }]
           : []),
       ],
     },

@@ -6,6 +6,14 @@ const nextConfig: NextConfig = {
   turbopack: { root: path.resolve(__dirname) },
   // Dev only: allow opening the dev server through the Windows/WSL network IP.
   allowedDevOrigins: ["172.28.192.1"],
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "res.cloudinary.com",
+      },
+    ],
+  },
 };
 
 export default nextConfig;

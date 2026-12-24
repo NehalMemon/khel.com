@@ -18,6 +18,7 @@ import {
   type VenueUpdate,
   type WeeklyOperatingHours,
 } from "@/lib/database.types"
+import { AppError, fetchJson, invokeEdgeFunction, normalizeError } from "@/lib/errors"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
 import type { PartnerPermission } from "@/lib/partner-permissions"
 import {
@@ -30,10 +31,17 @@ import {
 /* Select field lists — must match the columns that actually exist            */
 /* -------------------------------------------------------------------------- */
 
-const venueFields =
+const venueFieldsCore =
   "id, owner_id, name, slug, description, address, coordinates, area_id, status, avg_rating, amenities, max_advance_booking_days, operating_hours, subscription_tier, avatar_url, business_email, business_phone, business_whatsapp, brand_group_id, created_at, updated_at"
-const resourceFields =
+const venueFields = `${venueFieldsCore}, banner_url`
+const resourceFieldsCore =
   "id, venue_id, name, category, hourly_rate, metadata, parent_id, is_active, is_zone, container_booking_mode, bundle_discount_type, bundle_discount_value, auto_fallback_on_maintenance, operational_status, sort_order, created_at, updated_at"
+const resourceFields = `${resourceFieldsCore}, layout_position`
+
+function isMissingColumnError(error: { message?: string } | null, column: string): boolean {
+  if (!error?.message) return false
+  return error.message.toLowerCase().includes(column.toLowerCase())
+}
 const slotFields = "id, court_id, date, start_time, end_time, status, held_by, held_until"
 const partnerBookingFields =
   "id, booking_ref, slot_id, resource_id, venue_id, status, payment_status, total_charged, venue_payout_amount, start_time, end_time, created_at, updated_at"
@@ -61,8 +69,8 @@ function requireConfigured(): void {
   }
 }
 
-function handleError(error: { message: string } | null): void {
-  if (error) throw new Error(error.message)
+function handleError(error: { message: string; code?: string; details?: string; hint?: string } | null): void {
+  if (error) throw normalizeError(error, { source: "supabase_db", operation: "partner_query" })
 }
 
 /**
@@ -80,24 +88,36 @@ export { readVenueImages, withVenueImages }
 export async function fetchOwnedVenues(ownerId: string): Promise<VenueWithResources[]> {
   if (!isSupabaseConfigured()) return []
   const client = getSupabaseBrowserClient()
-  const { data, error } = await client
+  let venueRes = await client
     .from("venues")
     .select(venueFields)
     .eq("owner_id", ownerId)
     .order("created_at", { ascending: false })
-  handleError(error)
-  const venues = (data ?? []) as VenueRow[]
+  if (isMissingColumnError(venueRes.error, "banner_url")) {
+    venueRes = (await client
+      .from("venues")
+      .select(venueFieldsCore)
+      .eq("owner_id", ownerId)
+      .order("created_at", { ascending: false })) as typeof venueRes
+  }
+  handleError(venueRes.error)
+  const venues = (venueRes.data ?? []) as VenueRow[]
   if (venues.length === 0) return []
-  const { data: resourceData, error: resourceError } = await client
+  const venueIds = venues.map((venue) => venue.id)
+  let resQuery = await client
     .from("resources")
     .select(resourceFields)
-    .in(
-      "venue_id",
-      venues.map((venue) => venue.id),
-    )
+    .in("venue_id", venueIds)
     .order("name")
-  handleError(resourceError)
-  const resources = (resourceData ?? []) as ResourceRow[]
+  if (isMissingColumnError(resQuery.error, "layout_position")) {
+    resQuery = (await client
+      .from("resources")
+      .select(resourceFieldsCore)
+      .in("venue_id", venueIds)
+      .order("name")) as typeof resQuery
+  }
+  handleError(resQuery.error)
+  const resources = (resQuery.data ?? []) as ResourceRow[]
   return venues.map((venue) => ({
     ...venue,
     resources: resources.filter((resource) => resource.venue_id === venue.id),
@@ -891,7 +911,7 @@ export async function inviteTeamMember(
   values: InviteTeamMemberValues,
 ): Promise<InviteTeamMemberResult> {
   requireConfigured()
-  const { data, error } = await getSupabaseBrowserClient().functions.invoke(
+  const payload = await invokeEdgeFunction<InviteTeamMemberResult & { error?: string }>(
     "invite-team-member",
     {
       body: {
@@ -899,12 +919,11 @@ export async function inviteTeamMember(
         venue_id: values.venueId,
         permissions: values.permissions,
       },
+      operation: "invite_team_member",
+      fallbackMessage: "The invite request failed.",
     },
   )
-  if (error) throw new Error(error.message || "The invite request failed.")
-  const payload = (data ?? {}) as InviteTeamMemberResult & { error?: string }
-  if (payload.error) throw new Error(payload.error)
-  return { success: true, message: payload.message ?? "Team member invited." }
+  return { success: true, message: payload?.message ?? "Team member invited." }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -933,15 +952,21 @@ export async function requestUploadSignature(
   folder: string,
 ): Promise<CloudinarySignature> {
   requireConfigured()
-  const { data, error } = await getSupabaseBrowserClient().functions.invoke(
-    "sign-cloudinary-upload",
-    { body: { folder } },
-  )
-  if (error) throw new Error(error.message)
+  const data = await invokeEdgeFunction<CloudinarySignature>("sign-cloudinary-upload", {
+    body: { folder },
+    operation: "sign_cloudinary_upload",
+    fallbackMessage: "Could not start the upload. Please try again.",
+  })
   if (!data || typeof data !== "object") {
-    throw new Error("Could not start the upload. Please try again.")
+    throw new AppError({
+      code: "EDGE_FUNCTION_ERROR",
+      source: "edge_function",
+      operation: "sign_cloudinary_upload",
+      userMessage: "Could not start the upload. Please try again.",
+      retryable: false,
+    })
   }
-  return data as CloudinarySignature
+  return data
 }
 
 /** Step 2: POST the file straight to Cloudinary using the signed values. */
@@ -957,16 +982,24 @@ export async function uploadImageToCloudinary(
   body.append("signature", signed.signature)
   body.append("folder", signed.folder ?? folder)
 
-  const response = await fetch(
+  const payload = await fetchJson<{ secure_url?: string; public_id?: string }>(
     `https://api.cloudinary.com/v1_1/${signed.cloud_name}/image/upload`,
     { method: "POST", body },
+    {
+      source: "fetch",
+      operation: "cloudinary_upload",
+      fallbackMessage: "The image upload failed. Please try another file.",
+    },
   )
-  if (!response.ok) {
-    throw new Error("The image upload failed. Please try another file.")
-  }
-  const payload = (await response.json()) as { secure_url?: string; public_id?: string }
-  if (!payload.secure_url) {
-    throw new Error("The image upload returned no URL. Please try again.")
+  if (!payload?.secure_url) {
+    throw new AppError({
+      code: "UNKNOWN_ERROR",
+      source: "fetch",
+      operation: "cloudinary_upload",
+      userMessage: "The image upload returned no URL. Please try again.",
+      rawBody: payload,
+      retryable: true,
+    })
   }
   return { secure_url: payload.secure_url, public_id: payload.public_id }
 }

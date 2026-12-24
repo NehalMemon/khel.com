@@ -2,11 +2,9 @@
 
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   Bell,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   LogOut,
   Menu,
@@ -19,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { ThemeToggle } from "@/components/app/theme-toggle"
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn } from "@/lib/utils"
 
@@ -40,8 +39,21 @@ export type WorkspaceNavItem = {
 }
 
 export type WorkspaceNavGroup = {
-  title: string
+  title?: string
   items: WorkspaceNavItem[]
+}
+
+function WorkspaceSearchParamSync({
+  onChange,
+}: {
+  onChange: (value: string) => void
+}) {
+  const searchParams = useSearchParams()
+  const serialized = searchParams.toString()
+  useEffect(() => {
+    onChange(serialized)
+  }, [serialized, onChange])
+  return null
 }
 
 export function WorkspaceShell({
@@ -49,6 +61,8 @@ export function WorkspaceShell({
   userName,
   userEmail,
   userAvatar,
+  avatarAlt = "Brand avatar",
+  avatarInitials,
   roleLabel,
   contextSlot,
   navGroups,
@@ -62,6 +76,8 @@ export function WorkspaceShell({
   userName?: string | null
   userEmail?: string | null
   userAvatar?: string | null
+  avatarAlt?: string
+  avatarInitials?: string
   roleLabel: string
   contextSlot?: ReactNode
   navGroups: WorkspaceNavGroup[]
@@ -73,12 +89,37 @@ export function WorkspaceShell({
 }) {
   const pathname = usePathname()
   const router = useRouter()
-  const searchParams = useSearchParams()
-  const [collapsed, setCollapsed] = useState(false)
+  const [currentSearch, setCurrentSearch] = useState("")
+  const [hovered, setHovered] = useState(false)
+  const hoverCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
+
+  const collapsed = !hovered
+
+  useEffect(() => {
+    return () => {
+      if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current)
+    }
+  }, [])
+
+  function handleRailEnter() {
+    if (hoverCloseTimer.current) {
+      clearTimeout(hoverCloseTimer.current)
+      hoverCloseTimer.current = null
+    }
+    setHovered(true)
+  }
+
+  function handleRailLeave() {
+    if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current)
+    hoverCloseTimer.current = setTimeout(() => {
+      setHovered(false)
+      hoverCloseTimer.current = null
+    }, 120)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -141,42 +182,107 @@ export function WorkspaceShell({
     }
   }
 
-  const currentSearch = searchParams.toString()
   const activeHref = useMemo(() => {
     const allItems = navGroups.flatMap((g) => g.items)
-    // Match exact path including query params (for tabs)
     const currentFull = currentSearch ? `${pathname}?${currentSearch}` : pathname
     const exactFull = allItems.find((item) => item.href === currentFull)
     if (exactFull) return exactFull.href
-    // Match exact pathname (for root routes)
     const exactPath = allItems.find((item) => item.href === pathname)
     if (exactPath) return exactPath.href
-    // Match prefix for nested routes (excluding known dead links)
-    const skippedDeadLinks = "/admin" !== pathname && "/partner/dashboard" !== pathname
+    const isRootOverview = pathname === "/admin" || pathname === "/partner/dashboard"
+    if (isRootOverview) return null
     const prefixMatch = allItems.find(
       (item) =>
         !item.href.includes("?") &&
-        skippedDeadLinks &&
         item.href !== "/admin" &&
         item.href !== "/partner/dashboard" &&
-        pathname.startsWith(item.href),
+        (pathname === item.href || pathname.startsWith(`${item.href}/`)),
     )
     return prefixMatch?.href ?? null
   }, [navGroups, pathname, currentSearch])
 
-  const initials = (userName || userEmail || "KH").slice(0, 2).toUpperCase()
+  const normalizedAvatar = userAvatar?.trim() || undefined
+
+  const initials =
+    avatarInitials?.trim().toUpperCase() ||
+    (() => {
+      const words = (userName || userEmail || "Khel")
+        .replace(/[^a-zA-Z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter(Boolean)
+      const filtered = words.length > 1 ? words.filter((w) => w.toLowerCase() !== "the") : words
+      const list = filtered.length > 0 ? filtered : words
+      if (list.length >= 2) return `${list[0][0]}${list[1][0]}`.toUpperCase()
+      return (list[0] || "KH").slice(0, 2).toUpperCase()
+    })()
 
   function renderNav(isCollapsed: boolean) {
+    const hasAnyTitles = navGroups.some((g) => Boolean(g.title?.trim()))
+
+    if (!hasAnyTitles) {
+      const flatItems = navGroups.flatMap((g) => g.items)
+      return (
+        <nav aria-label="Workspace navigation" className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-3">
+          {flatItems.map((item) => {
+            const Icon = item.icon
+            const active = item.href === activeHref
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                title={isCollapsed ? item.label : undefined}
+                aria-label={isCollapsed ? item.label : undefined}
+                className={cn(
+                  "group relative flex h-10 shrink-0 items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-sm font-medium transition-colors",
+                  active
+                    ? "bg-[#a21c78]/12 text-[#a21c78] dark:bg-[#a21c78]/22 dark:text-[#F0ABDC]"
+                    : "text-sidebar-foreground/75 hover:bg-sidebar-foreground/[0.07] hover:text-sidebar-foreground",
+                )}
+              >
+                {active ? (
+                  <span className="pointer-events-none absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#a21c78]" />
+                ) : null}
+                <Icon className="size-4 shrink-0" />
+                <span
+                  className={cn(
+                    "flex-1 truncate whitespace-nowrap transition-opacity duration-150",
+                    isCollapsed ? "w-0 opacity-0 pointer-events-none" : "opacity-100",
+                  )}
+                >
+                  {item.label}
+                </span>
+                {!isCollapsed && item.badge !== undefined ? (
+                  <Badge className="shrink-0 bg-[#a21c78] text-[10px] tabular-nums text-white hover:bg-[#a21c78]">
+                    {item.badge}
+                  </Badge>
+                ) : null}
+              </Link>
+            )
+          })}
+        </nav>
+      )
+    }
+
     return (
-      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
-        {navGroups.map((group) => (
-          <div key={group.title} className="space-y-1">
-            {!isCollapsed ? (
-              <p className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                {group.title}
-              </p>
-            ) : null}
-            <div className="space-y-0.5">
+      <nav aria-label="Workspace navigation" className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-3">
+        {navGroups.map((group, groupIndex) => {
+          const groupTitle = group.title?.trim() ?? ""
+          return (
+            <div key={groupTitle || `group-${groupIndex}`} className="flex flex-col gap-1">
+              {groupTitle ? (
+                <div className="flex h-5 shrink-0 items-center overflow-hidden px-2.5">
+                  <p
+                    aria-hidden={isCollapsed}
+                    className={cn(
+                      "whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50 transition-opacity duration-150",
+                      isCollapsed ? "opacity-0 pointer-events-none" : "opacity-100",
+                    )}
+                  >
+                    {groupTitle}
+                  </p>
+                </div>
+              ) : null}
               {group.items.map((item) => {
                 const Icon = item.icon
                 const active = item.href === activeHref
@@ -186,173 +292,205 @@ export function WorkspaceShell({
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
                     title={isCollapsed ? item.label : undefined}
+                    aria-label={isCollapsed ? item.label : undefined}
                     className={cn(
-                      "group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+                      "group relative flex h-10 shrink-0 items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-sm font-medium transition-colors",
                       active
-                        ? "bg-[#B0228C]/10 text-[#B0228C]"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-[#121420]",
-                      isCollapsed && "justify-center px-2",
+                        ? "bg-[#a21c78]/12 text-[#a21c78] dark:bg-[#a21c78]/22 dark:text-[#F0ABDC]"
+                        : "text-sidebar-foreground/75 hover:bg-sidebar-foreground/[0.07] hover:text-sidebar-foreground",
                     )}
                   >
                     {active ? (
-                      <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-[#B0228C]" />
+                      <span className="pointer-events-none absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#a21c78]" />
                     ) : null}
                     <Icon className="size-4 shrink-0" />
-                    {!isCollapsed ? (
-                      <>
-                        <span className="flex-1 truncate">{item.label}</span>
-                        {item.badge !== undefined ? (
-                          <Badge className="bg-[#F75C03] text-[10px] tabular-nums text-white hover:bg-[#F75C03]">
-                            {item.badge}
-                          </Badge>
-                        ) : null}
-                      </>
+                    <span
+                      className={cn(
+                        "flex-1 truncate whitespace-nowrap transition-opacity duration-150",
+                        isCollapsed ? "w-0 opacity-0 pointer-events-none" : "opacity-100",
+                      )}
+                    >
+                      {item.label}
+                    </span>
+                    {!isCollapsed && item.badge !== undefined ? (
+                      <Badge className="shrink-0 bg-[#a21c78] text-[10px] tabular-nums text-white hover:bg-[#a21c78]">
+                        {item.badge}
+                      </Badge>
                     ) : null}
                   </Link>
                 )
               })}
             </div>
-          </div>
-        ))}
-      </div>
+          )
+        })}
+      </nav>
     )
   }
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] text-[#121420]">
-      <aside
-        className={cn(
-          "hidden shrink-0 flex-col border-r border-slate-200 bg-white transition-all duration-200 lg:flex",
-          collapsed ? "w-16" : "w-64",
-        )}
-      >
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
-          {!collapsed ? (
-            <div className="min-w-0">
-              <div className="text-lg font-extrabold tracking-tight text-[#121420]">
-                Khel<span className="text-[#B0228C]">.com</span>
+    <div className="flex min-h-screen bg-background text-foreground">
+      <Suspense fallback={null}>
+        <WorkspaceSearchParamSync onChange={setCurrentSearch} />
+      </Suspense>
+
+      <div className="relative hidden w-14 shrink-0 lg:block">
+        <aside
+          onMouseEnter={handleRailEnter}
+          onMouseLeave={handleRailLeave}
+          className={cn(
+            "fixed inset-y-0 left-0 z-40 flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width,box-shadow] duration-200",
+            collapsed ? "w-14" : "w-64 shadow-xl",
+          )}
+        >
+          <div className="flex h-16 shrink-0 items-center overflow-hidden border-b border-sidebar-border px-3">
+            <span
+              title={workspaceTitle}
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#a21c78] text-sm font-extrabold text-white"
+            >
+              K
+            </span>
+            <div
+              className={cn(
+                "ml-2.5 min-w-0 overflow-hidden transition-opacity duration-150",
+                collapsed ? "w-0 opacity-0 pointer-events-none" : "opacity-100",
+              )}
+            >
+              <div className="whitespace-nowrap text-base font-extrabold leading-tight tracking-tight text-sidebar-foreground">
+                Khel<span className="text-[#a21c78]">.com</span>
               </div>
-              <p className="truncate text-[11px] font-medium text-slate-500">
+              <p className="truncate whitespace-nowrap text-[10px] font-medium text-sidebar-foreground/60">
                 {workspaceTitle}
               </p>
             </div>
-          ) : (
-            <span className="mx-auto text-base font-extrabold text-[#B0228C]">K</span>
-          )}
-        </div>
-
-        {!collapsed ? (
-          <div className="border-b border-slate-200 p-3 space-y-2.5">
-            <div className="flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
-              <Avatar className="size-8 border border-slate-200">
-                <AvatarImage src={userAvatar ?? undefined} />
-                <AvatarFallback className="bg-[#121420] text-xs text-white">
-                  {initials}
-                </AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-[#121420]">
-                  {userName || userEmail || "Workspace User"}
-                </p>
-                <p className="truncate text-[11px] text-slate-500">{roleLabel}</p>
-              </div>
-            </div>
-            {contextSlot}
           </div>
-        ) : null}
 
-        {renderNav(collapsed)}
-
-        <div className="border-t border-slate-200 p-3 space-y-1">
-          <Link
-            href="/"
-            className={cn(
-              "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-[#121420]",
-              collapsed && "justify-center",
-            )}
-          >
-            <ExternalLink className="size-4 shrink-0" />
-            {!collapsed ? <span>Player Site</span> : null}
-          </Link>
-          {onSignOut ? (
-            <button
-              type="button"
-              onClick={onSignOut}
+          <div className="flex h-14 shrink-0 items-center overflow-hidden border-b border-sidebar-border px-3">
+            <Avatar
+              className="size-8 shrink-0 border border-sidebar-border"
+              title={userName || userEmail || "Workspace User"}
+            >
+              {normalizedAvatar ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={normalizedAvatar}
+                  alt={avatarAlt}
+                  className="h-full w-full rounded-full object-cover"
+                />
+              ) : (
+                <>
+                  <AvatarImage src={undefined} />
+                  <AvatarFallback className="bg-[#a21c78] text-xs font-semibold text-white">
+                    {initials}
+                  </AvatarFallback>
+                </>
+              )}
+            </Avatar>
+            <div
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-red-50 hover:text-red-600",
-                collapsed && "justify-center",
+                "ml-2.5 min-w-0 flex-1 overflow-hidden transition-opacity duration-150",
+                collapsed ? "w-0 opacity-0 pointer-events-none" : "opacity-100",
               )}
             >
-              <LogOut className="size-4 shrink-0" />
-              {!collapsed ? <span>Sign Out</span> : null}
-            </button>
-          ) : null}
-        </div>
-      </aside>
+              <p className="truncate whitespace-nowrap text-xs font-semibold text-sidebar-foreground">
+                {userName || userEmail || "Workspace User"}
+              </p>
+              <p className="truncate whitespace-nowrap text-[11px] text-sidebar-foreground/65">
+                {roleLabel}
+              </p>
+            </div>
+          </div>
+
+          {renderNav(collapsed)}
+
+          <div className="shrink-0 space-y-1 border-t border-sidebar-border p-2">
+            <Link
+              href="/"
+              title={collapsed ? "Player Site" : undefined}
+              aria-label={collapsed ? "Player Site" : undefined}
+              className="flex h-9 items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-xs font-medium text-sidebar-foreground/75 hover:bg-sidebar-foreground/[0.07] hover:text-sidebar-foreground"
+            >
+              <ExternalLink className="size-4 shrink-0" />
+              <span
+                className={cn(
+                  "whitespace-nowrap transition-opacity duration-150",
+                  collapsed ? "w-0 opacity-0 pointer-events-none" : "opacity-100",
+                )}
+              >
+                Player Site
+              </span>
+            </Link>
+            {onSignOut ? (
+              <button
+                type="button"
+                onClick={onSignOut}
+                title={collapsed ? "Sign Out" : undefined}
+                aria-label={collapsed ? "Sign Out" : undefined}
+                className="flex h-9 w-full items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-xs font-medium text-sidebar-foreground/75 hover:bg-destructive/10 hover:text-destructive"
+              >
+                <LogOut className="size-4 shrink-0" />
+                <span
+                  className={cn(
+                    "whitespace-nowrap transition-opacity duration-150",
+                    collapsed ? "w-0 opacity-0 pointer-events-none" : "opacity-100",
+                  )}
+                >
+                  Sign Out
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </aside>
+      </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur sm:px-6">
           <div className="flex items-center gap-2.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="hidden text-slate-600 lg:inline-flex"
-              onClick={() => setCollapsed((c) => !c)}
-              aria-label="Toggle sidebar"
-            >
-              {collapsed ? (
-                <ChevronRight className="size-4" />
-              ) : (
-                <ChevronLeft className="size-4" />
-              )}
-            </Button>
-
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="text-slate-600 lg:hidden"
+                  className="text-muted-foreground lg:hidden"
                   aria-label="Open menu"
                 >
                   <Menu className="size-5" />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="w-72 bg-white p-0 text-[#121420]">
-                <SheetHeader className="border-b border-slate-200 px-4 py-3 text-left">
-                  <SheetTitle className="text-base font-extrabold">
-                    Khel<span className="text-[#B0228C]">.com</span> · {workspaceTitle}
+              <SheetContent side="left" className="w-72 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground">
+                <SheetHeader className="border-b border-sidebar-border px-4 py-3 text-left">
+                  <SheetTitle className="text-base font-extrabold text-sidebar-foreground">
+                    Khel<span className="text-sidebar-accent-foreground">.com</span> ·{" "}
+                    {workspaceTitle}
                   </SheetTitle>
                 </SheetHeader>
                 {contextSlot ? (
-                  <div className="border-b border-slate-200 p-3">{contextSlot}</div>
+                  <div className="border-b border-sidebar-border p-3">{contextSlot}</div>
                 ) : null}
                 {renderNav(false)}
               </SheetContent>
             </Sheet>
 
             <div className="relative hidden w-64 sm:block md:w-80">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/80" />
               <Input
                 value={searchValue}
                 onChange={(e) => onSearchChange?.(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="h-9 border-slate-200 bg-slate-50 pl-9 pr-14 text-xs text-[#121420] placeholder:text-slate-400"
+                className="h-9 border-border bg-muted/50 pl-9 pr-14 text-xs text-foreground placeholder:text-muted-foreground/80"
               />
-              <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground/80">
                 Ctrl+K
               </kbd>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <ThemeToggle />
             <Popover
               open={notifOpen}
               onOpenChange={(open) => {
                 setNotifOpen(open)
-                if (open) void loadNotifications()
               }}
             >
               <PopoverTrigger asChild>
@@ -360,35 +498,35 @@ export function WorkspaceShell({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="relative text-slate-600"
+                  className="relative text-muted-foreground"
                   aria-label="Notifications"
                 >
                   <Bell className="size-4" />
                   {unreadCount > 0 ? (
-                    <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-[#F75C03] text-[10px] font-bold tabular-nums text-white">
+                    <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold tabular-nums text-primary-foreground">
                       {unreadCount > 9 ? "9+" : unreadCount}
                     </span>
                   ) : null}
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-80 border-slate-200 bg-white p-0 text-[#121420]">
-                <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <PopoverContent align="end" className="w-80 border-border bg-card p-0 text-foreground">
+                <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Notifications
                   </span>
                   {unreadCount > 0 ? (
                     <button
                       type="button"
                       onClick={() => void markAllRead()}
-                      className="text-xs font-medium text-[#B0228C] hover:underline"
+                      className="text-xs font-medium text-primary hover:underline"
                     >
                       Mark all as read
                     </button>
                   ) : null}
                 </div>
-                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                <div className="max-h-72 overflow-y-auto divide-y divide-border/70">
                   {notifications.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-slate-500">
+                    <p className="py-8 text-center text-xs text-muted-foreground">
                       No notifications yet
                     </p>
                   ) : (
@@ -397,18 +535,18 @@ export function WorkspaceShell({
                         key={item.id}
                         type="button"
                         onClick={() => void markOneRead(item)}
-                        className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left hover:bg-slate-50"
+                        className="flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left hover:bg-muted/50"
                       >
                         <span
                           className={cn(
                             "mt-1.5 size-2 shrink-0 rounded-full",
-                            item.is_read ? "bg-slate-200" : "bg-[#B0228C]",
+                            item.is_read ? "bg-slate-200" : "bg-primary",
                           )}
                         />
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-semibold">{item.title}</p>
-                          <p className="line-clamp-2 text-[11px] text-slate-500">{item.body}</p>
-                          <p className="mt-1 text-[10px] tabular-nums text-slate-400">
+                          <p className="line-clamp-2 text-[11px] text-muted-foreground">{item.body}</p>
+                          <p className="mt-1 text-[10px] tabular-nums text-muted-foreground/80">
                             {new Date(item.created_at).toLocaleString("en-PK")}
                           </p>
                         </div>
@@ -418,11 +556,22 @@ export function WorkspaceShell({
                 </div>
               </PopoverContent>
             </Popover>
-            <Avatar className="size-8 border border-slate-200">
-              <AvatarImage src={userAvatar ?? undefined} />
-              <AvatarFallback className="bg-[#121420] text-xs text-white">
-                {initials}
-              </AvatarFallback>
+            <Avatar className="size-8 border border-border">
+              {normalizedAvatar ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={normalizedAvatar}
+                  alt={avatarAlt}
+                  className="h-full w-full rounded-full object-cover"
+                />
+              ) : (
+                <>
+                  <AvatarImage src={undefined} />
+                  <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
+                    {initials}
+                  </AvatarFallback>
+                </>
+              )}
             </Avatar>
           </div>
         </header>

@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -29,10 +30,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import { useAuth } from "@/components/auth/auth-provider"
 import { VenueMapPicker } from "@/components/partner/venue-map-picker"
 import { useSubmitVenueApplicationMutation } from "@/hooks/use-applications"
+import { normalizeError, type AppError } from "@/lib/errors"
 import { uploadApplicationVerificationImage } from "@/lib/queries/applications"
 import {
   cn,
@@ -50,6 +53,7 @@ type WizardFormState = {
   venueName: string
   primaryCategory: string
   description: string
+  multiBranchPlanned: boolean
   city: string
   venueAddress: string
   latitude: number | null
@@ -72,9 +76,10 @@ type FieldKey =
 type FieldErrors = Partial<Record<FieldKey, string>>
 
 const DRAFT_STORAGE_KEY = "khel_partner_application_draft_v1"
+const MULTI_BRANCH_INTENT_KEY = "khel:partner-multi-branch-intent"
 const MIN_DESCRIPTION_LENGTH = 20
 const MAX_DESCRIPTION_LENGTH = 500
-const MIN_VERIFICATION_IMAGES = 1
+const MIN_VERIFICATION_IMAGES = 0
 const MAX_VERIFICATION_IMAGES = 5
 
 const INITIAL_STATE: WizardFormState = {
@@ -86,6 +91,7 @@ const INITIAL_STATE: WizardFormState = {
   venueName: "",
   primaryCategory: "",
   description: "",
+  multiBranchPlanned: false,
   city: "",
   venueAddress: "",
   latitude: 24.8607,
@@ -94,9 +100,9 @@ const INITIAL_STATE: WizardFormState = {
 }
 
 const STEPS: ReadonlyArray<{ step: WizardStep; title: string; subtitle: string; icon: typeof User }> = [
-  { step: 1, title: "Business Contact", subtitle: "Official venue details", icon: User },
-  { step: 2, title: "Venue Overview", subtitle: "Sport & summary", icon: Building2 },
-  { step: 3, title: "Location & Proof", subtitle: "Address & photos", icon: MapPin },
+  { step: 1, title: "Brand Contact", subtitle: "Official details", icon: User },
+  { step: 2, title: "Primary Branch", subtitle: "Sport & summary", icon: Building2 },
+  { step: 3, title: "Location & Media", subtitle: "Address & optional proof", icon: MapPin },
 ]
 
 const CATEGORY_OPTIONS: ReadonlyArray<{
@@ -161,9 +167,9 @@ function validateStageFields(stage: WizardStep, state: WizardFormState): FieldEr
     errors.city = "Select the city where your venue is located."
   }
   if (state.venueAddress.trim().length < 5) {
-    errors.venueAddress = "Enter your complete street and area address."
+    errors.venueAddress = "Enter the complete street and area address for your primary branch."
   }
-  if (state.verificationImages.length < MIN_VERIFICATION_IMAGES) {
+  if (MIN_VERIFICATION_IMAGES > 0 && state.verificationImages.length < MIN_VERIFICATION_IMAGES) {
     errors.verificationImages = "Upload at least 1 photo of your venue exterior or courts."
   }
   return errors
@@ -185,6 +191,7 @@ function loadSavedDraft(): WizardFormState | null {
       venueName: typeof parsed.venueName === "string" ? parsed.venueName : "",
       primaryCategory: typeof parsed.primaryCategory === "string" ? parsed.primaryCategory : "",
       description: typeof parsed.description === "string" ? parsed.description : "",
+      multiBranchPlanned: parsed.multiBranchPlanned === true,
       city: typeof parsed.city === "string" ? parsed.city : "",
       venueAddress: typeof parsed.venueAddress === "string" ? parsed.venueAddress : "",
       latitude: typeof parsed.latitude === "number" ? parsed.latitude : 24.8607,
@@ -204,10 +211,11 @@ export function VenueApplicationForm() {
   const [companyFax, setCompanyFax] = useState("")
   const [mountedAt] = useState(() => Date.now())
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<AppError | null>(null)
   const [uploadStatus, setUploadStatus] = useState<{ current: number; total: number } | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [submittedVenueName, setSubmittedVenueName] = useState<string | null>(null)
+  const [submittedMultiBranch, setSubmittedMultiBranch] = useState(false)
 
   const hydratedRef = useRef(false)
   const submittingRef = useRef(false)
@@ -395,12 +403,23 @@ export function VenueApplicationForm() {
       }
       try {
         window.sessionStorage.removeItem(DRAFT_STORAGE_KEY)
+        if (form.multiBranchPlanned) {
+          window.localStorage.setItem(MULTI_BRANCH_INTENT_KEY, "true")
+        } else {
+          window.localStorage.removeItem(MULTI_BRANCH_INTENT_KEY)
+        }
       } catch {
         // Ignore storage errors on clear.
       }
+      setSubmittedMultiBranch(form.multiBranchPlanned)
       setSubmittedVenueName(submittedName)
     } catch (caught) {
-      setSubmitError(getErrorMessage(caught))
+      setSubmitError(
+        normalizeError(caught, {
+          source: "fetch",
+          operation: "submit_partner_application",
+        }),
+      )
     } finally {
       submittingRef.current = false
     }
@@ -413,19 +432,33 @@ export function VenueApplicationForm() {
           <CheckCircle2 className="size-7" />
         </div>
         <div className="grid gap-2">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#B0228C]">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
             Application Submitted
           </p>
           <h2 className="text-2xl font-black tracking-tight text-foreground">
             {submittedVenueName} is under review
           </h2>
-          <p className="text-sm leading-6 text-[#6B7280]">
+          <p className="text-sm leading-6 text-muted-foreground">
             Thank you for applying to partner with khel.com. Verification typically takes{" "}
             <span className="font-semibold text-foreground">24–48 hours</span>. Once approved, we
             will send your partner portal invitation link to{" "}
             <span className="font-medium text-foreground">{form.email}</span>.
           </p>
         </div>
+
+        {submittedMultiBranch ? (
+          <div className="rounded-xl border border-[#a21c78]/25 bg-[#a21c78]/[0.06] px-4 py-3 text-left text-xs text-foreground">
+            <p className="font-semibold text-[#a21c78] dark:text-[#F0ABDC]">
+              Adding additional branches is easy after approval
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              You only needed your primary branch to apply. Once your partner portal unlocks, open{" "}
+              <strong className="text-foreground">Venues &amp; Branches → + Add Branch</strong>{" "}
+              (or use the branch switcher) to create Draft branches with their own timings, layouts,
+              and media.
+            </p>
+          </div>
+        ) : null}
         <div className="grid gap-2.5 pt-2 sm:grid-cols-2">
           <Button asChild size="lg">
             <Link href="/">Back to home</Link>
@@ -444,13 +477,13 @@ export function VenueApplicationForm() {
     <form className="grid gap-6" onSubmit={handleSubmit} noValidate>
       {/* 3-Stage Progress Stepper */}
       <div className="grid gap-3">
-        <div className="flex items-center justify-between text-xs font-medium text-[#6B7280]">
+        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
           <span>Step {form.step} of 3</span>
           <span>{STEPS[form.step - 1].title}</span>
         </div>
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F3E8F3]">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-primary-soft">
           <div
-            className="h-full rounded-full bg-[#B0228C] transition-all duration-300"
+            className="h-full rounded-full bg-primary transition-all duration-300"
             style={{ width: `${(form.step / 3) * 100}%` }}
           />
         </div>
@@ -469,20 +502,20 @@ export function VenueApplicationForm() {
                 className={cn(
                   "flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all",
                   active
-                    ? "border-[#B0228C] bg-[#B0228C]/8 text-[#121420] shadow-xs"
+                    ? "border-primary bg-primary/8 text-foreground shadow-xs"
                     : completed
                       ? "cursor-pointer border-emerald-500/40 bg-[#10B981]/10 text-[#10B981] hover:bg-emerald-500/15 dark:text-emerald-400"
-                      : "cursor-default border-border bg-muted/30 text-[#6B7280]",
+                      : "cursor-default border-border bg-muted/30 text-muted-foreground",
                 )}
               >
                 <span
                   className={cn(
                     "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold",
                     active
-                      ? "bg-[#B0228C] text-white"
+                      ? "bg-primary text-primary-foreground"
                       : completed
                         ? "bg-[#10B981] text-white"
-                        : "bg-muted text-[#6B7280]",
+                        : "bg-muted text-muted-foreground",
                   )}
                 >
                   {completed ? <Check className="size-3.5" /> : <Icon className="size-3.5" />}
@@ -502,9 +535,12 @@ export function VenueApplicationForm() {
       </div>
 
       {submitError ? (
-        <Notice tone="error" title="Could not submit application">
-          {submitError}
-        </Notice>
+        <ErrorAlert
+          error={submitError}
+          title="Could not submit application"
+          operation={submitError.operation}
+          onDismiss={() => setSubmitError(null)}
+        />
       ) : null}
 
       {/* Stage 1: Owner Identity */}
@@ -528,7 +564,7 @@ export function VenueApplicationForm() {
               placeholder="e.g. Front Desk / Booking Manager"
               value={form.applicantName}
               onChange={(event) => updateField("applicantName", event.target.value)}
-              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
+              className="h-11 bg-primary-soft border border-border text-foreground"
             />
           </div>
 
@@ -544,7 +580,7 @@ export function VenueApplicationForm() {
               onBlur={() => validateSingleField(1, "email", form)}
               aria-invalid={Boolean(fieldErrors.email)}
               aria-describedby={fieldErrors.email ? "email-error" : undefined}
-              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
+              className="h-11 bg-primary-soft border border-border text-foreground"
             />
             {fieldErrors.email ? (
               <p id="email-error" className="text-xs text-[#EF4444]">
@@ -567,7 +603,7 @@ export function VenueApplicationForm() {
                 onBlur={() => validateSingleField(1, "phone", form)}
                 aria-invalid={Boolean(fieldErrors.phone)}
                 aria-describedby={fieldErrors.phone ? "phone-error" : undefined}
-                className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
+                className="h-11 bg-primary-soft border border-border text-foreground"
               />
               {fieldErrors.phone ? (
                 <p id="phone-error" className="text-xs text-[#EF4444]">
@@ -585,7 +621,7 @@ export function VenueApplicationForm() {
                 placeholder="0300-1234567"
                 value={form.businessWhatsapp}
                 onChange={(event) => updateField("businessWhatsapp", event.target.value)}
-                className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
+                className="h-11 bg-primary-soft border border-border text-foreground"
               />
             </div>
           </div>
@@ -596,7 +632,7 @@ export function VenueApplicationForm() {
       {form.step === 2 ? (
         <div className="grid gap-5">
           <div className="grid gap-2">
-            <Label htmlFor="venueName">Venue name</Label>
+            <Label htmlFor="venueName">Primary branch name</Label>
             <Input
               id="venueName"
               placeholder="e.g. Bahadurabad Futsal Arena"
@@ -605,13 +641,17 @@ export function VenueApplicationForm() {
               onBlur={() => validateSingleField(2, "venueName", form)}
               aria-invalid={Boolean(fieldErrors.venueName)}
               aria-describedby={fieldErrors.venueName ? "venueName-error" : undefined}
-              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
+              className="h-11 bg-primary-soft border border-border text-foreground"
             />
             {fieldErrors.venueName ? (
               <p id="venueName-error" className="text-xs text-[#EF4444]">
                 {fieldErrors.venueName}
               </p>
-            ) : null}
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Register just your primary branch now to finish onboarding quickly.
+              </p>
+            )}
           </div>
 
           <div className="grid gap-2">
@@ -634,21 +674,21 @@ export function VenueApplicationForm() {
                     className={cn(
                       "flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all",
                       selected
-                        ? "border-primary bg-[#B0228C]/10 ring-2 ring-primary/20"
+                        ? "border-primary bg-primary/10 ring-2 ring-primary/20"
                         : "border-border bg-background hover:border-primary/40 hover:bg-muted/40",
                     )}
                   >
                     <Icon
                       className={cn(
                         "mt-0.5 size-4 shrink-0",
-                        selected ? "text-[#B0228C]" : "text-[#6B7280]",
+                        selected ? "text-primary" : "text-muted-foreground",
                       )}
                     />
                     <span className="min-w-0">
                       <span className="block text-xs font-semibold text-foreground">
                         {option.label}
                       </span>
-                      <span className="block text-[11px] text-[#6B7280]">
+                      <span className="block text-[11px] text-muted-foreground">
                         {option.hint}
                       </span>
                     </span>
@@ -670,7 +710,7 @@ export function VenueApplicationForm() {
                   descriptionLength > MAX_DESCRIPTION_LENGTH ||
                     (descriptionLength > 0 && descriptionLength < MIN_DESCRIPTION_LENGTH)
                     ? "text-[#EF4444]"
-                    : "text-[#6B7280]",
+                    : "text-muted-foreground",
                 )}
               >
                 {descriptionLength}/{MAX_DESCRIPTION_LENGTH}
@@ -692,11 +732,37 @@ export function VenueApplicationForm() {
                 {fieldErrors.description}
               </p>
             ) : (
-              <p id="description-hint" className="text-xs text-[#6B7280]">
-                Minimum {MIN_DESCRIPTION_LENGTH} characters. Pre-fills your draft venue profile.
+              <p id="description-hint" className="text-xs text-muted-foreground">
+                Minimum {MIN_DESCRIPTION_LENGTH} characters. Pre-fills your primary draft branch profile.
               </p>
             )}
           </div>
+
+          <label
+            htmlFor="multiBranchPlanned"
+            className={cn(
+              "flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors",
+              form.multiBranchPlanned
+                ? "border-[#a21c78]/50 bg-[#a21c78]/[0.06]"
+                : "border-border bg-muted/20 hover:border-[#a21c78]/30",
+            )}
+          >
+            <Checkbox
+              id="multiBranchPlanned"
+              checked={form.multiBranchPlanned}
+              onCheckedChange={(checked) => updateField("multiBranchPlanned", checked === true)}
+              className="mt-0.5 data-[state=checked]:border-[#a21c78] data-[state=checked]:bg-[#a21c78]"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-xs font-semibold text-foreground">
+                I plan to add more branches later
+              </span>
+              <span className="block text-[11px] leading-relaxed text-muted-foreground">
+                No extra forms required right now. Once approved, you can add unlimited branches from{" "}
+                <strong>Venues &amp; Branches</strong> inside your dashboard.
+              </span>
+            </span>
+          </label>
         </div>
       ) : null}
 
@@ -739,7 +805,7 @@ export function VenueApplicationForm() {
               onBlur={() => validateSingleField(3, "venueAddress", form)}
               aria-invalid={Boolean(fieldErrors.venueAddress)}
               aria-describedby={fieldErrors.venueAddress ? "venueAddress-error" : undefined}
-              className="h-11 bg-[#F3E8F3] border border-slate-200 text-[#121420]"
+              className="h-11 bg-primary-soft border border-border text-foreground"
             />
             {fieldErrors.venueAddress ? (
               <p id="venueAddress-error" className="text-xs text-[#EF4444]">
@@ -768,11 +834,11 @@ export function VenueApplicationForm() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <Label htmlFor="verificationImages" className="flex items-center gap-1.5">
-                  <ShieldCheck className="size-4 text-[#B0228C]" />
-                  Verification photos ({form.verificationImages.length}/{MAX_VERIFICATION_IMAGES})
+                  <ShieldCheck className="size-4 text-primary" />
+                  Primary branch media (optional · {form.verificationImages.length}/{MAX_VERIFICATION_IMAGES})
                 </Label>
-                <p className="mt-1 text-xs text-[#6B7280]">
-                  Upload 1–5 clear photos of your entrance, signage, or courts/rigs.
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Upload 0–5 photos of your primary branch now, or add full galleries after approval.
                 </p>
               </div>
               <Button
@@ -813,8 +879,9 @@ export function VenueApplicationForm() {
             ) : null}
 
             {form.verificationImages.length === 0 ? (
-              <div className="rounded-xl border border-dashed bg-muted/20 px-4 py-6 text-center text-xs text-[#6B7280]">
-                No verification photos uploaded yet. At least 1 photo is required for admin review.
+              <div className="rounded-xl border border-dashed bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
+                Optional during signup. You can upload cover banners and gallery photos per branch
+                inside your Partner Portal.
               </div>
             ) : (
               <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">

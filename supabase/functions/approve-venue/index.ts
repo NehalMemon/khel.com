@@ -164,6 +164,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Application is not pending." }, 409);
     }
 
+    const rawSiteUrl = Deno.env.get("SITE_URL")?.trim() || "http://localhost:3000";
+    const siteUrl = rawSiteUrl.replace(/\/+$/, "");
+
     const { data: authData, error: authErr } = await supabaseAdmin.auth.admin.inviteUserByEmail(
       app.email,
       {
@@ -172,6 +175,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           name: app.applicant_name,
           phone: app.phone,
         },
+        redirectTo: `${siteUrl}/auth/set-password`,
       },
     );
 

@@ -1,8 +1,5 @@
-import type { Metadata } from "next"
-import { PartnerBookingsPage } from "@/components/partner/partner-bookings-page"
+import { redirect } from "next/navigation"
 
-export const metadata: Metadata = { title: "Bookings" }
-
-export default function BookingsPage() {
-  return <PartnerBookingsPage />
+export default function LegacyPartnerBookingsRedirect() {
+  redirect("/partner/dashboard/bookings")
 }

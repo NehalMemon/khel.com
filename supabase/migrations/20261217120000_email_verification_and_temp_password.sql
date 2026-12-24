@@ -10,7 +10,7 @@ ALTER TABLE public.venue_applications
 DROP INDEX IF EXISTS public.uq_venue_applications_pending_email;
 CREATE UNIQUE INDEX uq_venue_applications_pending_email
     ON public.venue_applications (lower(COALESCE(NULLIF(applicant_email, ''), email)))
-    WHERE status IN ('awaiting_email_verification'::public.application_status, 'pending'::public.application_status);
+    WHERE status = 'pending'::public.application_status;
 
 ALTER TABLE public.profiles
     ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;

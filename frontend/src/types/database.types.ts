@@ -225,6 +225,50 @@ export type Database = {
         }
         Relationships: []
       }
+      platform_admin_invites: {
+        Row: {
+          accepted_at: string | null
+          created_at: string
+          email: string
+          expires_at: string
+          id: string
+          invited_by: string | null
+          role_id: string
+          status: string
+          token: string
+        }
+        Insert: {
+          accepted_at?: string | null
+          created_at?: string
+          email: string
+          expires_at?: string
+          id?: string
+          invited_by?: string | null
+          role_id: string
+          status?: string
+          token: string
+        }
+        Update: {
+          accepted_at?: string | null
+          created_at?: string
+          email?: string
+          expires_at?: string
+          id?: string
+          invited_by?: string | null
+          role_id?: string
+          status?: string
+          token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "platform_admin_invites_role_id_fkey"
+            columns: ["role_id"]
+            isOneToOne: false
+            referencedRelation: "platform_admin_roles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       platform_admin_roles: {
         Row: {
           created_at: string
@@ -315,6 +359,7 @@ export type Database = {
           created_at: string
           email: string | null
           id: string
+          must_change_password: boolean
           name: string
           phone: string | null
           platform_permissions: Json | null
@@ -327,6 +372,7 @@ export type Database = {
           created_at?: string
           email?: string | null
           id: string
+          must_change_password?: boolean
           name: string
           phone?: string | null
           platform_permissions?: Json | null
@@ -339,6 +385,7 @@ export type Database = {
           created_at?: string
           email?: string | null
           id?: string
+          must_change_password?: boolean
           name?: string
           phone?: string | null
           platform_permissions?: Json | null
@@ -360,6 +407,7 @@ export type Database = {
           id: string
           is_active: boolean | null
           is_zone: boolean
+          layout_position: Json | null
           metadata: Json
           name: string
           operational_status: string
@@ -380,6 +428,7 @@ export type Database = {
           id?: string
           is_active?: boolean | null
           is_zone?: boolean
+          layout_position?: Json | null
           metadata?: Json
           name: string
           operational_status?: string
@@ -400,6 +449,7 @@ export type Database = {
           id?: string
           is_active?: boolean | null
           is_zone?: boolean
+          layout_position?: Json | null
           metadata?: Json
           name?: string
           operational_status?: string
@@ -488,7 +538,10 @@ export type Database = {
           created_at: string
           description: string | null
           email: string
+          email_verified_at: string | null
           id: string
+          last_notified_at: string | null
+          last_notified_status: string | null
           latitude: number | null
           longitude: number | null
           phone: string
@@ -498,7 +551,9 @@ export type Database = {
           updated_at: string
           venue_address: string
           venue_name: string
+          verification_expires_at: string | null
           verification_images: string[]
+          verification_token_hash: string | null
         }
         Insert: {
           admin_notes?: string | null
@@ -513,7 +568,10 @@ export type Database = {
           created_at?: string
           description?: string | null
           email: string
+          email_verified_at?: string | null
           id?: string
+          last_notified_at?: string | null
+          last_notified_status?: string | null
           latitude?: number | null
           longitude?: number | null
           phone: string
@@ -523,7 +581,9 @@ export type Database = {
           updated_at?: string
           venue_address: string
           venue_name: string
+          verification_expires_at?: string | null
           verification_images?: string[]
+          verification_token_hash?: string | null
         }
         Update: {
           admin_notes?: string | null
@@ -538,7 +598,10 @@ export type Database = {
           created_at?: string
           description?: string | null
           email?: string
+          email_verified_at?: string | null
           id?: string
+          last_notified_at?: string | null
+          last_notified_status?: string | null
           latitude?: number | null
           longitude?: number | null
           phone?: string
@@ -548,7 +611,9 @@ export type Database = {
           updated_at?: string
           venue_address?: string
           venue_name?: string
+          verification_expires_at?: string | null
           verification_images?: string[]
+          verification_token_hash?: string | null
         }
         Relationships: []
       }
@@ -775,6 +840,7 @@ export type Database = {
           area_id: string | null
           avatar_url: string | null
           avg_rating: number
+          banner_url: string | null
           brand_group_id: string | null
           business_email: string | null
           business_phone: string | null
@@ -801,6 +867,7 @@ export type Database = {
           area_id?: string | null
           avatar_url?: string | null
           avg_rating?: number
+          banner_url?: string | null
           brand_group_id?: string | null
           business_email?: string | null
           business_phone?: string | null
@@ -827,6 +894,7 @@ export type Database = {
           area_id?: string | null
           avatar_url?: string | null
           avg_rating?: number
+          banner_url?: string | null
           brand_group_id?: string | null
           business_email?: string | null
           business_phone?: string | null
@@ -1109,7 +1177,7 @@ export const Constants = {
   },
   public: {
     Enums: {
-      application_status: ["pending", "approved", "rejected"],
+      application_status: ["awaiting_email_verification", "pending", "approved", "rejected"],
       booking_status: [
         "pending",
         "confirmed",

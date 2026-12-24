@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
 import {
   sendApplicationApprovedEmail,
   sendApplicationRejectedEmail,
 } from "@/lib/email/partner-emails"
+import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
 export async function POST(request: Request) {
   try {
@@ -16,15 +16,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid notification payload." }, { status: 400 })
     }
 
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-    if (!url || !key) {
+    const supabase = createSupabaseAdminClient()
+    if (!supabase) {
       return NextResponse.json({ status: "skipped", reason: "missing_service_key" })
     }
-
-    const supabase = createClient(url, key, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
 
     const { data: app } = await supabase
       .from("venue_applications")

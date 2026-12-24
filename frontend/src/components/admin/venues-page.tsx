@@ -1,7 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useEffect } from "react"
 import { Building2, MapPin, Search } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import {
@@ -44,6 +45,26 @@ function hourlyRange(rates: number[]): string {
 }
 
 export function VenuesPage() {
+  // View mode: persist in URL search params and localStorage
+  const [view, setView] = useState("table")
+  useEffect(() => {
+    const stored = localStorage.getItem("venue_view_mode")
+    if (stored) setView(stored as "table" | "grid")
+  }, [])
+  useEffect(() => {
+    localStorage.setItem("venue_view_mode", view)
+    const url = new URLSearchParams(window.location.search)
+    url.set("view", view)
+    const newUrl = `?${url.toString()}`
+    if (typeof window !== "undefined") {
+      history.replaceState(
+        { scrollY: window.scrollY },
+        "",
+        newUrl
+      )
+    }
+  }, [view])
+
   const [status, setStatus] = useState<"all" | VenueStatus>("all")
   const venuesQuery = useAllVenues(status === "all" ? undefined : status)
   const [search, setSearch] = useState("")
@@ -70,7 +91,7 @@ export function VenuesPage() {
 
   return (
     <div className="grid gap-6">
-      <div>
+      <div className="flex flex-col gap-4 sm:flex-row">
         <p className="text-sm font-bold uppercase tracking-[0.18em] text-primary">
           Marketplace inventory
         </p>
@@ -79,6 +100,37 @@ export function VenuesPage() {
           Every venue the platform can see, with its bookable resources. Sports come from
           `resources.category` because there is no sports table.
         </p>
+      </div>
+
+      {/* View toggle controls - button group */}
+      <div className="flex items-center gap-4 sm:gap-6" style={{ marginBottom: "1rem" }}>
+        <p className="text-xs font-medium uppercase tracking-[0.1em] text-muted-foreground">
+          Layout
+        </p>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setView("table")}
+            className={cn(
+              "flex-1 rounded-md border border-border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 hover:border-primary hover:text-primary active:bg-primary/10 active:text-primary",
+              view === "table" && "bg-primary/10 text-primary"
+            )}
+            aria-pressed={view === "table"}
+            type="button"
+          >
+            Table
+          </button>
+          <button
+            onClick={() => setView("grid")}
+            className={cn(
+              "flex-1 rounded-md border border-border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 hover:border-primary hover:text-primary active:bg-primary/10 active:text-primary",
+              view === "grid" && "bg-primary/10 text-primary"
+            )}
+            aria-pressed={view === "grid"}
+            type="button"
+          >
+            Grid
+          </button>
+        </div>
       </div>
 
       <Card>
@@ -101,9 +153,7 @@ export function VenuesPage() {
               </div>
               <Select
                 value={status}
-                onValueChange={(value) =>
-                  setStatus(value === "all" ? "all" : (value as VenueStatus))
-                }
+                onValueChange={(value) => setStatus(value === "all" ? "all" : (value as VenueStatus))}
               >
                 <SelectTrigger className="sm:w-48">
                   <SelectValue placeholder="All statuses" />
@@ -121,11 +171,34 @@ export function VenuesPage() {
           </div>
         </CardHeader>
         <CardContent className="px-0">
+          {/* Grid or Table layout based on view mode */}
           {venues.length === 0 ? (
             <EmptyState
               title="No matching venues"
               description="Adjust the search or status filter to widen the result set."
             />
+          ) : view === "grid" ? (
+            <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" style={{ marginTop: "1rem" }}>
+              {venues.map((venue) => (
+                <div key={venue.id} className="group border border-border rounded-xl overflow-hidden bg-card shadow-sm hover:shadow-md transition-shadow duration-200">
+                  {/* Venue name header */}
+                  <div className="p-4 flex flex-col gap-2">
+                    <h3 className="font-semibold text-lg line-clamp-1" style={{ overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 1 }}>{venue.name}</h3>
+                    <p className="text-xs text-muted-foreground line-clamp-1" style={{ overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 1 }}>
+                      {venue.address}
+                    </p>
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span>⭐ {venue.avg_rating ?? 0}</span>
+                      <span>{venue.resources?.length ?? 0} resources</span>
+                    </div>
+                  </div>
+                  {/* Status badge */}
+                  <div className="p-2 border-t border-border" style={{ background: "#FAFAFC" }}>
+                    <StatusBadge status={venue.status} />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : (
             <Table>
               <TableHeader>

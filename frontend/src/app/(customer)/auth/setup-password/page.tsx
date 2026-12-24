@@ -58,14 +58,14 @@ export default function SetupPasswordPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4 py-12 text-[#121420]">
-      <Card className="w-full max-w-md border border-slate-200 bg-[#FFFFFF]">
+    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12 text-foreground">
+      <Card className="w-full max-w-md border border-border bg-card">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-xl">
-            <KeyRound className="size-5 text-[#B0228C]" />
+            <KeyRound className="size-5 text-primary" />
             Set Your Password
           </CardTitle>
-          <p className="text-sm text-[#6B7280]">
+          <p className="text-sm text-muted-foreground">
             Create a personal password before accessing your Partner Dashboard.
           </p>
         </CardHeader>
@@ -99,7 +99,7 @@ export default function SetupPasswordPage() {
             <Button
               type="submit"
               disabled={saving}
-              className="w-full bg-[#B0228C] text-white hover:bg-[#B0228C]/90"
+              className="w-full bg-primary text-primary-foreground hover:bg-primary/90"
             >
               {saving ? <LoaderCircle className="size-4 animate-spin" /> : null}
               Save Password & Continue

@@ -11,6 +11,7 @@ import type {
   VenueExtraRow,
   VenueRow,
 } from "@/lib/database.types"
+import { normalizeError } from "@/lib/errors"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
 import { getErrorMessage, getHoldSlotErrorMessage, readVenueImages } from "@/lib/utils"
 
@@ -45,7 +46,7 @@ const publicVenueFields =
   "id, name, slug, description, address, coordinates, area_id, status, avg_rating, amenities, max_advance_booking_days, operating_hours, subscription_tier, avatar_url, business_email, business_phone, business_whatsapp, brand_group_id, created_at, updated_at"
 /** Public resource fields; `category` is the display/grouping label. */
 const resourceFields =
-  "id, venue_id, name, category, hourly_rate, metadata, parent_id, is_active, is_zone, container_booking_mode, bundle_discount_type, bundle_discount_value, auto_fallback_on_maintenance, operational_status, sort_order, created_at, updated_at"
+  "id, venue_id, name, category, hourly_rate, metadata, layout_position, parent_id, is_active, is_zone, container_booking_mode, bundle_discount_type, bundle_discount_value, auto_fallback_on_maintenance, operational_status, sort_order, created_at, updated_at"
 const publicSlotFields =
   "id, court_id, date, start_time, end_time, status"
 const customerBookingFields =
@@ -59,8 +60,8 @@ function requireConfigured(): void {
   }
 }
 
-function handleError(error: { message: string } | null): void {
-  if (error) throw new Error(error.message)
+function handleError(error: { message: string; code?: string; details?: string; hint?: string } | null): void {
+  if (error) throw normalizeError(error, { source: "supabase_db", operation: "customer_query" })
 }
 
 function attachResources(

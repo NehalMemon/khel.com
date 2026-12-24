@@ -11,6 +11,7 @@ import type {
   VenueStatus,
 } from "@/lib/database.types"
 import type { AppConfigRow } from "@/lib/database.types"
+import { invokeEdgeFunction, normalizeError } from "@/lib/errors"
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
 import { getErrorMessage } from "@/lib/utils"
 
@@ -31,8 +32,8 @@ function requireConfigured(): void {
   }
 }
 
-function handleError(error: { message: string } | null): void {
-  if (error) throw new Error(error.message)
+function handleError(error: { message: string; code?: string; details?: string; hint?: string } | null): void {
+  if (error) throw normalizeError(error, { source: "supabase_db", operation: "admin_query" })
 }
 
 /* -------------------------------------------------------------------------- */
@@ -338,14 +339,12 @@ export async function approveVenueApplication(
   applicationId: string,
 ): Promise<ApproveVenueResult> {
   requireConfigured()
-  const { data, error } = await getSupabaseBrowserClient().functions.invoke(
-    "approve-venue",
-    { body: { application_id: applicationId } },
-  )
-  if (error) throw new Error(error.message || "The approval request failed.")
-  const payload = (data ?? {}) as ApproveVenueResult
-  if (payload && payload.error) throw new Error(payload.error)
-  return { success: true, message: payload.message }
+  const payload = await invokeEdgeFunction<ApproveVenueResult>("approve-venue", {
+    body: { application_id: applicationId },
+    operation: "approve_venue_application",
+    fallbackMessage: "The approval request failed.",
+  })
+  return { success: true, message: payload?.message }
 }
 
 export type DatabaseSchema = Database

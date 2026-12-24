@@ -166,18 +166,18 @@ export function DiscoverPage() {
   }
 
   return (
-    <main className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6 lg:px-8">
-      <section className="flex flex-col gap-5">
-        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
-          <div className="max-w-2xl">
+    <main className="mx-auto w-full max-w-7xl px-4 pb-14 pt-6 sm:px-6 sm:pt-8 lg:px-8">
+      <section className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div className="min-w-0 max-w-2xl">
             <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
               <span className="size-1.5 rounded-full bg-primary" aria-hidden />
               Live availability · Karachi
             </p>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
+            <h1 className="mt-1.5 text-2xl font-bold tracking-tight sm:text-3xl">
               Book indoor courts and arenas
             </h1>
-            <p className="mt-2 text-sm text-muted-foreground">
+            <p className="mt-1.5 text-sm text-muted-foreground">
               Filter by city, sport and date, then lock a slot in seconds.
             </p>
           </div>
@@ -185,31 +185,38 @@ export function DiscoverPage() {
           <div
             role="group"
             aria-label="Search area"
-            className="inline-flex self-start rounded-lg border border-border bg-card p-1 sm:self-auto"
+            className="inline-flex max-w-full self-start rounded-lg border border-border/80 bg-card p-1 shadow-xs sm:self-auto"
           >
             <button
               type="button"
               aria-pressed={mode === "nearby"}
               onClick={() => setMode("nearby")}
               className={cn(
-                "rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
+                "whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
                 mode === "nearby"
-                  ? "bg-surface-3 text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
             >
               Nearby
-              <span className="ml-1.5 tabular-nums text-muted-foreground">{radiusKm} km</span>
+              <span
+                className={cn(
+                  "ml-1.5 tabular-nums",
+                  mode === "nearby" ? "text-white/80" : "text-muted-foreground",
+                )}
+              >
+                {radiusKm} km
+              </span>
             </button>
             <button
               type="button"
               aria-pressed={mode === "all"}
               onClick={() => setMode("all")}
               className={cn(
-                "rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
+                "whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
                 mode === "all"
-                  ? "bg-surface-3 text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
             >
               All venues
@@ -219,10 +226,10 @@ export function DiscoverPage() {
 
         <form
           onSubmit={handleSearch}
-          className="rounded-xl border border-border bg-card p-2.5"
+          className="rounded-xl border border-border/80 bg-card p-2.5 shadow-xs transition-[border-color,box-shadow] focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10"
         >
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,0.85fr))_auto]">
-            <div className="relative">
+            <div className="relative min-w-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchInput}
@@ -232,12 +239,15 @@ export function DiscoverPage() {
                 }}
                 placeholder="Search venue or area"
                 aria-label="Search venue or area"
-                className="h-10 pl-9"
+                className="h-10 pl-9 focus-visible:border-primary/50 focus-visible:ring-primary/20"
               />
             </div>
 
             <Select value={city} onValueChange={setCity}>
-              <SelectTrigger className="h-10 w-full" aria-label="Filter by city">
+              <SelectTrigger
+                className="h-10 w-full min-w-0 focus-visible:border-primary/50 focus-visible:ring-primary/20"
+                aria-label="Filter by city"
+              >
                 <MapPin className="size-3.5 shrink-0 text-muted-foreground" />
                 <SelectValue placeholder="City" />
               </SelectTrigger>
@@ -252,7 +262,10 @@ export function DiscoverPage() {
             </Select>
 
             <Select value={sport} onValueChange={setSport} disabled={sportOptions.length === 0}>
-              <SelectTrigger className="h-10 w-full" aria-label="Filter by sport">
+              <SelectTrigger
+                className="h-10 w-full min-w-0 focus-visible:border-primary/50 focus-visible:ring-primary/20"
+                aria-label="Filter by sport"
+              >
                 <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
                 <SelectValue placeholder="Sport" />
               </SelectTrigger>
@@ -266,7 +279,7 @@ export function DiscoverPage() {
               </SelectContent>
             </Select>
 
-            <div className="relative">
+            <div className="relative min-w-0">
               <CalendarDays className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="date"
@@ -274,11 +287,14 @@ export function DiscoverPage() {
                 min={today}
                 onChange={(event) => setDate(event.target.value || today)}
                 aria-label="Filter by date"
-                className="h-10 pl-9 tabular-nums"
+                className="h-10 pl-9 tabular-nums focus-visible:border-primary/50 focus-visible:ring-primary/20 dark:[color-scheme:dark]"
               />
             </div>
 
-            <Button type="submit" className="h-10 px-5">
+            <Button
+              type="submit"
+              className="h-10 w-full bg-primary px-5 hover:bg-primary/90 sm:col-span-2 lg:col-span-1"
+            >
               <Search className="sm:hidden" />
               Search
             </Button>
@@ -293,7 +309,13 @@ export function DiscoverPage() {
             title="Using central Karachi"
             className="mb-5"
             action={
-              <Button size="sm" variant="outline" onClick={requestLocation} disabled={isLocating}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={requestLocation}
+                disabled={isLocating}
+                className="hover:border-primary/40 hover:bg-primary/[0.06] hover:text-primary"
+              >
                 <LocateFixed />
                 {isLocating ? "Locating…" : "Use my location"}
               </Button>
@@ -309,8 +331,8 @@ export function DiscoverPage() {
           </Notice>
         ) : null}
 
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-          <p className="text-xs text-muted-foreground">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-2.5">
+          <p className="min-w-0 text-xs text-muted-foreground">
             <span className="font-semibold tabular-nums text-foreground">{visibleCount}</span>{" "}
             {visibleCount === 1 ? "venue" : "venues"}
             <span aria-hidden> · </span>
@@ -323,7 +345,12 @@ export function DiscoverPage() {
             ) : null}
           </p>
           {activeFilters.length > 0 || date !== today ? (
-            <Button variant="ghost" size="sm" onClick={clearFilters} className="-mr-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={clearFilters}
+              className="-mr-2 text-muted-foreground transition-colors hover:bg-primary/[0.06] hover:text-primary"
+            >
               <X />
               Clear filters
             </Button>
@@ -346,7 +373,11 @@ export function DiscoverPage() {
                 : "Venue cards will appear once Supabase is connected."
             }
             action={
-              <Button variant="outline" onClick={clearFilters}>
+              <Button
+                variant="outline"
+                onClick={clearFilters}
+                className="hover:border-primary/40 hover:bg-primary/[0.06] hover:text-primary"
+              >
                 Clear filters
               </Button>
             }
@@ -354,7 +385,7 @@ export function DiscoverPage() {
         ) : null}
 
         {mode === "nearby" && filteredNearby.length > 0 ? (
-          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
             {filteredNearby.map((venue) => (
               <VenueCard
                 key={venue.id}
@@ -368,7 +399,7 @@ export function DiscoverPage() {
         ) : null}
 
         {mode === "all" && filteredAll.length > 0 ? (
-          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-3">
             {filteredAll.map((venue) => (
               <VenueCard key={venue.id} venue={venue} selectedDate={date} />
             ))}

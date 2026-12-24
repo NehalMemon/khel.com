@@ -1,13 +1,4 @@
-import { createClient } from "@supabase/supabase-js"
-
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return null
-  return createClient(url, key, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-}
+import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
 export async function emitNotification(params: {
   userId: string
@@ -17,7 +8,7 @@ export async function emitNotification(params: {
   category?: "application" | "approval" | "booking" | "system"
 }): Promise<void> {
   try {
-    const admin = getAdminClient()
+    const admin = createSupabaseAdminClient()
     if (!admin) return
     await admin.from("notifications").insert({
       user_id: params.userId,
@@ -38,10 +29,10 @@ export async function notifyPlatformAdmins(params: {
   category?: "application" | "approval" | "booking" | "system"
 }): Promise<void> {
   try {
-    const admin = getAdminClient()
+    const admin = createSupabaseAdminClient()
     if (!admin) return
     const [{ data: adminProfiles }, { data: platformAdmins }] = await Promise.all([
-      admin.from("profiles").select("id").eq("role", "admin"),
+      admin.from("profiles").select("id").in("role", ["admin", "super_admin"]),
       admin.from("platform_admins").select("user_id").eq("is_active", true),
     ])
     const ids = new Set<string>()

@@ -9,7 +9,7 @@ import {
 } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Session, User } from "@supabase/supabase-js"
-import type { ProfileRow, UserRole } from "@/lib/database.types"
+import type { ProfileRow } from "@/lib/database.types"
 import { getSession, signOut as signOutRequest } from "@/lib/auth"
 import { fetchProfile } from "@/lib/queries/profile"
 import {
@@ -50,7 +50,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const client = getSupabaseBrowserClient()
     const {
       data: { subscription },
-    } = client.auth.onAuthStateChange(() => {
+    } = client.auth.onAuthStateChange((event) => {
+      if (event === "INITIAL_SESSION") return
       void queryClient.invalidateQueries({ queryKey: ["auth"] })
     })
     return () => subscription.unsubscribe()
@@ -83,8 +84,4 @@ export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext)
   if (!context) throw new Error("useAuth must be used inside AuthProvider")
   return context
-}
-
-export function isAdminRole(role: UserRole | null | undefined): boolean {
-  return role === "admin" || role === "super_admin"
 }

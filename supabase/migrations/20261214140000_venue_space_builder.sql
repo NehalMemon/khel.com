@@ -402,6 +402,21 @@ CREATE POLICY "resource_extras_public_read" ON public.resource_extras
         )
     );
 
+CREATE OR REPLACE FUNCTION public.resource_belongs_to_venue(p_resource_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.resources r
+        WHERE r.id = p_resource_id
+          AND public.is_venue_member(r.venue_id)
+    );
+$$;
+
 DROP POLICY IF EXISTS "resource_extras_tenant_manage" ON public.resource_extras;
 CREATE POLICY "resource_extras_tenant_manage" ON public.resource_extras
     FOR ALL

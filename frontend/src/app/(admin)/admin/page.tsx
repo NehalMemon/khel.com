@@ -21,7 +21,7 @@ import { formatCurrency } from "@/lib/utils"
 type VelocityTimeframe = "Yearly" | "Monthly" | "Weekly" | "Daily"
 
 const velocityChartConfig: ChartConfig = {
-  applications: { label: "Applications", color: "#B0228C" },
+  applications: { label: "Applications", color: "var(--primary)" },
   bookings: { label: "Bookings", color: "#10B981" },
 }
 
@@ -98,15 +98,15 @@ export default function AdminOverviewPage() {
       <div className="rounded-2xl bg-[var(--khel-surface)] p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#121420]">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
               Platform Overview
             </h1>
-            <p className="mt-1 text-sm text-[#6B7280]">
+            <p className="mt-1 text-sm text-muted-foreground">
               Monitor venue applications, approvals, and platform health.
             </p>
           </div>
           <div className="flex gap-2">
-            <Button variant="secondary" className="bg-[#F3E8F3] text-[#121420] border border-slate-200 hover:bg-slate-100">
+            <Button variant="secondary" className="bg-primary-soft text-foreground border border-border hover:bg-muted">
               View Reports
             </Button>
             <Button className="bg-[#F97316] text-white hover:bg-[#F97316]/90">
@@ -118,69 +118,69 @@ export default function AdminOverviewPage() {
 
       {/* KPI Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="border border-slate-200">
+        <Card className="border border-border">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-[#6B7280]">Total Venues</p>
-              <div className="size-8 rounded-full bg-[#B0228C]/10 flex items-center justify-center">
-                <span className="text-[#B0228C] text-sm font-bold">V</span>
+              <p className="text-sm text-muted-foreground">Total Venues</p>
+              <div className="size-8 rounded-full bg-primary/10 flex items-center justify-center">
+                <span className="text-primary text-sm font-bold">V</span>
               </div>
             </div>
-            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+            <p className="text-2xl font-bold tabular-nums text-foreground mt-2">
               {allVenues.length}
             </p>
-            <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
+            <p className="text-xs text-muted-foreground mt-1 tabular-nums">
               {allVenues.length === 0 ? "No venues onboarded yet" : `${allVenues.filter((v) => v.status === "published").length} published`}
             </p>
           </CardContent>
         </Card>
 
-        <Card className="border border-slate-200">
+        <Card className="border border-border">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-[#6B7280]">Pending Review</p>
+              <p className="text-sm text-muted-foreground">Pending Review</p>
               <div className="size-8 rounded-full bg-[#F97316]/10 flex items-center justify-center">
                 <span className="text-[#F97316] text-sm font-bold">P</span>
               </div>
             </div>
-            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+            <p className="text-2xl font-bold tabular-nums text-foreground mt-2">
               {pendingCount}
             </p>
-            <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
+            <p className="text-xs text-muted-foreground mt-1 tabular-nums">
               <span className="font-medium text-[#F97316]">+{todaySubmittedCount}</span> submitted today
             </p>
           </CardContent>
         </Card>
 
-        <Card className="border border-slate-200">
+        <Card className="border border-border">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-[#6B7280]">Active Bookings</p>
+              <p className="text-sm text-muted-foreground">Active Bookings</p>
               <div className="size-8 rounded-full bg-[#10B981]/20 flex items-center justify-center">
-                <span className="text-[#121420] text-sm font-bold">B</span>
+                <span className="text-foreground text-sm font-bold">B</span>
               </div>
             </div>
-            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+            <p className="text-2xl font-bold tabular-nums text-foreground mt-2">
               {confirmedBookings.length}
             </p>
-            <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
+            <p className="text-xs text-muted-foreground mt-1 tabular-nums">
               {allBookings.length} total booking records
             </p>
           </CardContent>
         </Card>
 
-        <Card className="border border-slate-200">
+        <Card className="border border-border">
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-[#6B7280]">Total Revenue</p>
-              <div className="size-8 rounded-full bg-[#B0228C]/10 flex items-center justify-center">
-                <span className="text-[#B0228C] text-sm font-bold">R</span>
+              <p className="text-sm text-muted-foreground">Total Revenue</p>
+              <div className="size-8 rounded-full bg-primary/10 flex items-center justify-center">
+                <span className="text-primary text-sm font-bold">R</span>
               </div>
             </div>
-            <p className="text-2xl font-bold tabular-nums text-[#121420] mt-2">
+            <p className="text-2xl font-bold tabular-nums text-foreground mt-2">
               {formatCurrency(totalRevenuePkr)}
             </p>
-            <p className="text-xs text-[#6B7280] mt-1 tabular-nums">
+            <p className="text-xs text-muted-foreground mt-1 tabular-nums">
               Confirmed bookings total
             </p>
           </CardContent>
@@ -190,12 +190,12 @@ export default function AdminOverviewPage() {
       {/* Two-Column Data Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Panel - Trend Chart */}
-        <Card className="lg:col-span-7 border-slate-200 bg-white text-[#121420]">
+        <Card className="lg:col-span-7 border-border bg-card text-foreground">
           <CardHeader>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <CardTitle className="text-base">Application & Booking Velocity</CardTitle>
-                <p className="text-sm text-[#6B7280] mt-1">
+                <p className="text-sm text-muted-foreground mt-1">
                   Live database activity over time
                 </p>
               </div>
@@ -207,8 +207,8 @@ export default function AdminOverviewPage() {
                     variant={timeframe === tf ? "default" : "outline"}
                     className={
                       timeframe === tf
-                        ? "bg-[#B0228C] text-[#FFFFFF] hover:bg-[#B0228C]/90"
-                        : "border-slate-200 text-[#6B7280]"
+                        ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                        : "border-border text-muted-foreground"
                     }
                     onClick={() => setTimeframe(tf)}
                   >
@@ -228,8 +228,8 @@ export default function AdminOverviewPage() {
                 <Area
                   type="monotone"
                   dataKey="applications"
-                  stroke="#B0228C"
-                  fill="#B0228C"
+                  stroke="var(--primary)"
+                  fill="var(--primary)"
                   fillOpacity={0.18}
                 />
                 <Area
@@ -245,47 +245,47 @@ export default function AdminOverviewPage() {
         </Card>
 
         {/* Right Panel - Activity & Status */}
-        <Card className="lg:col-span-5 border-slate-200 bg-white text-[#121420]">
+        <Card className="lg:col-span-5 border-border bg-card text-foreground">
           <CardHeader>
             <CardTitle className="text-base">Activity & Status</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-center gap-3">
-              <div className="size-2.5 rounded-full bg-[#B0228C]" />
+              <div className="size-2.5 rounded-full bg-primary" />
               <div className="flex-1">
                 <p className="text-sm font-medium">Pending Applications</p>
-                <p className="text-xs text-[#6B7280]">Awaiting review</p>
+                <p className="text-xs text-muted-foreground">Awaiting review</p>
               </div>
               <Badge variant="secondary" className="tabular-nums">{pendingCount}</Badge>
             </div>
             <div className="flex items-center gap-3">
-              <div className="size-2.5 rounded-full bg-[#F75C03]" />
+              <div className="size-2.5 rounded-full bg-primary" />
               <div className="flex-1">
                 <p className="text-sm font-medium">Approved Venues</p>
-                <p className="text-xs text-[#6B7280]">Ready for setup</p>
+                <p className="text-xs text-muted-foreground">Ready for setup</p>
               </div>
               <Badge variant="secondary" className="tabular-nums">{approvedCount}</Badge>
             </div>
             <div className="flex items-center gap-3">
-              <div className="size-2.5 rounded-full bg-[#75E4B3]" />
+              <div className="size-2.5 rounded-full bg-success" />
               <div className="flex-1">
                 <p className="text-sm font-medium">Rejected Queue</p>
-                <p className="text-xs text-[#6B7280]">Needs attention</p>
+                <p className="text-xs text-muted-foreground">Needs attention</p>
               </div>
               <Badge variant="secondary" className="tabular-nums">{rejectedCount}</Badge>
             </div>
 
             <div className="pt-3 border-t border-border">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
                 Onboarding Progress
               </p>
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span>Application Submitted</span>
-                  <span className="tabular-nums text-[#6B7280]">{approvedCount + pendingCount}</span>
+                  <span className="tabular-nums text-muted-foreground">{approvedCount + pendingCount}</span>
                 </div>
                 <div className="h-2 bg-muted rounded-full overflow-hidden">
-                  <div className="h-full bg-[#B0228C] rounded-full" style={{ width: "60%" }} />
+                  <div className="h-full bg-primary rounded-full" style={{ width: "60%" }} />
                 </div>
               </div>
             </div>

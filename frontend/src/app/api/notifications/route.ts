@@ -1,28 +1,22 @@
 import { NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
+import { requireAuthenticatedUser } from "@/lib/supabase-admin"
 
 export async function GET(request: Request) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  if (!url || !anonKey) {
-    return NextResponse.json({ notifications: [], unreadCount: 0 })
-  }
-
-  const authHeader = request.headers.get("authorization") ?? ""
-  const supabase = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-    global: authHeader ? { headers: { Authorization: authHeader } } : undefined,
+  const auth = await requireAuthenticatedUser(request, {
+    scope: "notifications",
+    requireServiceRole: false,
   })
-
-  const { data: userData } = await supabase.auth.getUser()
-  if (!userData.user) {
-    return NextResponse.json({ notifications: [], unreadCount: 0 }, { status: 401 })
+  if (!auth.ok) {
+    return NextResponse.json(
+      { notifications: [], unreadCount: 0 },
+      { status: auth.response.status === 401 ? 401 : 200 },
+    )
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await auth.callerClient
     .from("notifications")
     .select("id, title, body, href, category, is_read, read_at, created_at")
-    .eq("user_id", userData.user.id)
+    .eq("user_id", auth.user.id)
     .order("created_at", { ascending: false })
     .limit(20)
 

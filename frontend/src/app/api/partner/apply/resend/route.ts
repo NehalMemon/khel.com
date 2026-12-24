@@ -1,24 +1,20 @@
 import crypto from "node:crypto"
 import { NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
 import { sendApplicationVerificationEmail } from "@/lib/email/partner-emails"
+import { createSupabaseAdminClient, getMissingConfigResponse } from "@/lib/supabase-admin"
 
 export async function POST(request: Request) {
+  const referenceId = crypto.randomUUID()
   try {
     const body = (await request.json()) as { applicationId?: string }
     if (!body.applicationId) {
       return NextResponse.json({ error: "applicationId is required." }, { status: 400 })
     }
 
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-    if (!url || !key) {
-      return NextResponse.json({ error: "Supabase service role not configured." }, { status: 500 })
+    const supabase = createSupabaseAdminClient()
+    if (!supabase) {
+      return getMissingConfigResponse(referenceId, "partner/apply/resend", true)
     }
-
-    const supabase = createClient(url, key, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
 
     const { data: app } = await supabase
       .from("venue_applications")

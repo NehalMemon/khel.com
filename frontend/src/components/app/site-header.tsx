@@ -5,9 +5,11 @@ import { usePathname, useRouter } from "next/navigation"
 import { CalendarCheck, LayoutDashboard, LogOut, Menu, ShieldCheck, UserRound, X } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { useAuth, isAdminRole } from "@/components/auth/auth-provider"
+import { useAuth } from "@/components/auth/auth-provider"
+import { isAdminRole } from "@/lib/auth"
 import { Logo } from "@/components/app/logo"
 import { NotificationBell } from "@/components/app/notification-bell"
+import { ThemeToggle } from "@/components/app/theme-toggle"
 import type { UserRole } from "@/lib/database.types"
 
 const links = [
@@ -27,7 +29,7 @@ function workspaceLink(role: UserRole | null | undefined): {
 } | null {
   if (isAdminRole(role)) return { href: "/admin", label: "Admin panel", icon: ShieldCheck }
   if (role === "venue_owner") {
-    return { href: "/partner/overview", label: "Owner dashboard", icon: LayoutDashboard }
+    return { href: "/partner/dashboard", label: "Owner dashboard", icon: LayoutDashboard }
   }
   if (role === "customer") return { href: "/bookings", label: "My bookings", icon: CalendarCheck }
   return null
@@ -90,6 +92,7 @@ export function SiteHeader() {
                 <UserRound className="size-4" />
                 {profile?.name ?? "Profile"}
               </Link>
+              <ThemeToggle />
               <NotificationBell />
               <Button variant="ghost" size="sm" onClick={handleSignOut}>
                 <LogOut />
@@ -98,6 +101,7 @@ export function SiteHeader() {
             </>
           ) : (
             <>
+              <ThemeToggle />
               <Button variant="ghost" size="sm" asChild>
                 <Link href="/auth/sign-in">Sign in</Link>
               </Button>
@@ -108,6 +112,7 @@ export function SiteHeader() {
           )}
         </div>
         <div className="flex items-center gap-1 md:hidden">
+          <ThemeToggle />
           <NotificationBell />
           <Button
             variant="ghost"
