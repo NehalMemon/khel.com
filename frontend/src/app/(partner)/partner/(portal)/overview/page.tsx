@@ -1,5 +1,5 @@
-import { PartnerDashboard } from "@/components/partner/partner-dashboard"
+import { redirect } from "next/navigation"
 
-export default function PartnerOverviewPage() {
-  return <PartnerDashboard />
+export default function LegacyPartnerOverviewRedirect() {
+  redirect("/partner/dashboard")
 }

@@ -10,7 +10,6 @@ import {
   FileText,
   ImageIcon,
   Loader2,
-  Lock,
   Mail,
   MapPin,
   MessageSquare,
@@ -47,11 +46,31 @@ import { Notice } from "@/components/app/notice"
 import { useAuth } from "@/components/auth/auth-provider"
 import {
   useApproveVenueApplicationMutation,
+  useMyPlatformAdminContext,
   useUpdateVenueApplicationStatusMutation,
   useVenueApplications,
 } from "@/hooks/use-admin-data"
 import type { ApplicationStatus, VenueApplicationRow } from "@/lib/database.types"
 import { formatDateTime, getErrorMessage } from "@/lib/utils"
+
+function getApplicationMapsUrl(app: {
+  latitude?: number | null
+  longitude?: number | null
+  venue_address?: string | null
+  city?: string | null
+}): string | null {
+  if (
+    typeof app.latitude === "number" &&
+    Number.isFinite(app.latitude) &&
+    typeof app.longitude === "number" &&
+    Number.isFinite(app.longitude)
+  ) {
+    return `https://www.google.com/maps/search/?api=1&query=${app.latitude},${app.longitude}`
+  }
+  const addressQuery = [app.venue_address, app.city].filter(Boolean).join(", ").trim()
+  if (!addressQuery) return null
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addressQuery)}`
+}
 
 export function ApplicationsPage() {
   const { profile } = useAuth()
@@ -66,6 +85,7 @@ export function ApplicationsPage() {
   const [adminNotes, setAdminNotes] = useState("")
   const [detailApp, setDetailApp] = useState<VenueApplicationRow | null>(null)
 
+  const ctxQuery = useMyPlatformAdminContext()
   const applicationsQuery = useVenueApplications(
     statusFilter === "all" ? undefined : statusFilter,
   )
@@ -78,11 +98,13 @@ export function ApplicationsPage() {
 
   // Admin RAM verification: requires "manage_applications" or "all"
   // (Computed inline so the React Compiler doesn't flag manual memoization.)
-  const platformPermissions = Array.isArray(profile?.platform_permissions)
-    ? (profile.platform_permissions as string[])
-    : []
+  const perms = ctxQuery.data?.permissions ?? []
   const canManageApplications =
-    platformPermissions.includes("all") || platformPermissions.includes("manage_applications")
+    Boolean(ctxQuery.data?.is_admin) &&
+    (ctxQuery.data?.role_name === "Super Admin" ||
+      perms.includes("all" as never) ||
+      perms.includes("manage_applications" as never) ||
+      perms.includes("review_applications" as never))
 
   const filteredApplications = useMemo(() => {
     const rows = applicationsQuery.data ?? []
@@ -181,24 +203,37 @@ export function ApplicationsPage() {
     switch (status) {
       case "pending":
         return (
-          <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400">
-            <Clock className="mr-1 size-3" /> Pending
+          <Badge
+            variant="outline"
+            className="h-6 gap-1.5 border-amber-500/30 bg-amber-500/10 px-2.5 font-medium text-amber-700"
+          >
+            <Clock /> Pending
           </Badge>
         )
       case "approved":
         return (
-          <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <Check className="mr-1 size-3" /> Approved
+          <Badge
+            variant="outline"
+            className="h-6 gap-1.5 border-emerald-500/30 bg-emerald-500/10 px-2.5 font-medium text-emerald-700"
+          >
+            <Check /> Approved
           </Badge>
         )
       case "rejected":
         return (
-          <Badge variant="outline" className="border-destructive/40 bg-destructive/10 text-destructive">
-            <X className="mr-1 size-3" /> Rejected
+          <Badge
+            variant="outline"
+            className="h-6 gap-1.5 border-destructive/30 bg-destructive/10 px-2.5 font-medium text-destructive"
+          >
+            <X /> Rejected
           </Badge>
         )
       default:
-        return <Badge variant="secondary">{status}</Badge>
+        return (
+          <Badge variant="secondary" className="h-6 px-2.5 font-medium">
+            {status}
+          </Badge>
+        )
     }
   }
 
@@ -207,34 +242,32 @@ export function ApplicationsPage() {
     : []
 
   return (
-    <div className="grid gap-6">
+    <div className="grid min-w-0 gap-5">
       {/* Page Header */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-sm font-bold uppercase tracking-[0.18em] text-primary">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
             Partner Operations
           </p>
-          <h1 className="mt-1 text-3xl font-black tracking-[-0.05em] sm:text-4xl">
+          <h1 className="mt-1 text-2xl font-black tracking-[-0.04em] sm:text-3xl lg:text-4xl">
             Venue Applications
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1.5 text-sm text-muted-foreground">
             Review partner identity, verification photos, and approve new venue owner registrations.
           </p>
         </div>
 
         {/* RAM Status Pill */}
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {canManageApplications ? (
-            <Badge variant="secondary" className="gap-1.5 py-1 text-xs">
-              <ShieldCheck className="size-3.5 text-emerald-500" />
+            <Badge
+              variant="outline"
+              className="h-7 gap-1.5 border-primary/20 bg-primary/[0.07] px-2.5 text-xs font-medium text-primary"
+            >
+              <ShieldCheck className="text-primary" />
               <span>Full Manager Access</span>
             </Badge>
-          ) : (
-            <Badge variant="outline" className="gap-1.5 py-1 text-xs text-muted-foreground">
-              <Lock className="size-3.5 text-amber-500" />
-              <span>Read-only View</span>
-            </Badge>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -249,38 +282,32 @@ export function ApplicationsPage() {
         </Notice>
       ) : null}
 
-      {!canManageApplications ? (
-        <Notice tone="info" title="Role-Based Access Control (RAM)">
-          Your admin account does not have the <code className="text-xs font-semibold">manage_applications</code> or <code className="text-xs font-semibold">all</code> permission. Actions to approve or reject applications are hidden.
-        </Notice>
-      ) : null}
-
       {/* Filter and Search Bar */}
-      <Card>
+      <Card className="min-w-0 border-border/80 shadow-xs">
         <CardHeader className="pb-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <CardTitle className="text-base font-semibold">Application Pipeline</CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[200px] flex-1 sm:w-64">
+            <CardTitle className="shrink-0 text-base font-semibold">Application Pipeline</CardTitle>
+            <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="relative w-full min-w-0 sm:w-64">
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="Search applicants, CNIC, city..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="h-9 pl-9 text-sm"
+                  className="h-9 pl-9 text-sm focus-visible:border-primary/50 focus-visible:ring-primary/20"
                 />
               </div>
 
               {/* Status Filter Buttons */}
-              <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
+              <div className="no-scrollbar inline-flex w-full max-w-full overflow-x-auto rounded-lg border border-border/80 bg-muted/40 p-0.5 sm:w-auto">
                 {(["pending", "approved", "rejected", "all"] as const).map((filter) => (
                   <button
                     key={filter}
                     onClick={() => setStatusFilter(filter)}
-                    className={`rounded-md px-3 py-1 text-xs font-medium capitalize transition-all ${
+                    className={`flex-1 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors ${
                       statusFilter === filter
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-background/70 hover:text-foreground"
                     }`}
                   >
                     {filter}
@@ -318,16 +345,16 @@ export function ApplicationsPage() {
               />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
+            <div className="min-w-0 overflow-x-auto">
+              <Table className="min-w-[880px]">
                 <TableHeader>
-                  <TableRow className="bg-muted/30">
-                    <TableHead className="w-[210px]">Applicant</TableHead>
-                    <TableHead className="w-[220px]">Contact Info</TableHead>
-                    <TableHead className="min-w-[260px]">Proposed Venue</TableHead>
-                    <TableHead className="w-[140px]">Submitted</TableHead>
-                    <TableHead className="w-[120px]">Status</TableHead>
-                    <TableHead className="w-[240px] text-right">Actions</TableHead>
+                  <TableRow className="bg-primary/[0.04] hover:bg-primary/[0.04]">
+                    <TableHead className="w-[210px] py-2.5 pl-4 pr-3">Applicant</TableHead>
+                    <TableHead className="w-[220px] px-3 py-2.5">Contact Info</TableHead>
+                    <TableHead className="min-w-[260px] px-3 py-2.5">Proposed Venue</TableHead>
+                    <TableHead className="w-[140px] px-3 py-2.5">Submitted</TableHead>
+                    <TableHead className="w-[120px] px-3 py-2.5">Status</TableHead>
+                    <TableHead className="w-[240px] py-2.5 pl-3 pr-4 text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -337,9 +364,9 @@ export function ApplicationsPage() {
                       ? app.verification_images.length
                       : 0
                     return (
-                      <TableRow key={app.id} className="transition-colors hover:bg-muted/20">
+                      <TableRow key={app.id} className="transition-colors hover:bg-primary/[0.035]">
                         {/* Applicant Name & CNIC */}
-                        <TableCell>
+                        <TableCell className="py-3.5 pl-4 pr-3">
                           <div className="flex items-start gap-2.5">
                             <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
                               <User className="size-4" />
@@ -358,36 +385,42 @@ export function ApplicationsPage() {
                         </TableCell>
 
                         {/* Contact Details */}
-                        <TableCell>
+                        <TableCell className="px-3 py-3.5">
                           <div className="grid gap-1 text-xs">
-                            <span className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground">
-                              <Mail className="size-3.5 shrink-0 text-primary" />
-                              <a href={`mailto:${app.email}`} className="truncate hover:underline">
+                            <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                              <Mail className="size-3.5 shrink-0 text-primary/80" />
+                              <a
+                                href={`mailto:${app.email}`}
+                                className="truncate transition-colors hover:text-primary hover:underline"
+                              >
                                 {app.email}
                               </a>
                             </span>
                             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                              <Phone className="size-3.5 shrink-0 text-primary" />
+                              <Phone className="size-3.5 shrink-0 text-primary/80" />
                               <span>{app.phone}</span>
                             </span>
                           </div>
                         </TableCell>
 
                         {/* Venue Name, Category, City & Photos */}
-                        <TableCell>
+                        <TableCell className="px-3 py-3.5">
                           <div className="grid gap-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-semibold text-foreground">
                                 {app.venue_name}
                               </span>
                               {app.primary_category ? (
-                                <Badge variant="secondary" className="text-[10px]">
+                                <Badge
+                                  variant="outline"
+                                  className="h-5 border-primary/15 bg-primary/[0.06] px-2 text-[10px] font-medium text-primary"
+                                >
                                   {app.primary_category}
                                 </Badge>
                               ) : null}
                             </div>
                             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                              <MapPin className="size-3 shrink-0 text-primary" />
+                              <MapPin className="size-3 shrink-0 text-primary/80" />
                               <span className="truncate">
                                 {app.venue_address}
                                 {app.city ? `, ${app.city}` : ""}
@@ -395,7 +428,7 @@ export function ApplicationsPage() {
                             </span>
                             {imageCount > 0 ? (
                               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                                <ImageIcon className="size-3 shrink-0 text-primary" />
+                                <ImageIcon className="size-3 shrink-0 text-primary/80" />
                                 {imageCount} verification {imageCount === 1 ? "photo" : "photos"}
                               </span>
                             ) : null}
@@ -403,20 +436,20 @@ export function ApplicationsPage() {
                         </TableCell>
 
                         {/* Created At */}
-                        <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                        <TableCell className="whitespace-nowrap px-3 py-3.5 text-xs text-muted-foreground">
                           {formatDateTime(app.created_at)}
                         </TableCell>
 
                         {/* Status */}
-                        <TableCell>{getStatusBadge(app.status)}</TableCell>
+                        <TableCell className="px-3 py-3.5">{getStatusBadge(app.status)}</TableCell>
 
                         {/* Actions (Inspect + RAM Protected Approve/Reject) */}
-                        <TableCell className="text-right">
+                        <TableCell className="py-3.5 pl-3 pr-4 text-right">
                           <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="h-8 px-2.5"
+                              className="h-8 px-2.5 text-muted-foreground transition-colors hover:bg-primary/[0.07] hover:text-primary"
                               onClick={() => setDetailApp(app)}
                             >
                               <Eye className="mr-1 size-3.5" />
@@ -428,7 +461,7 @@ export function ApplicationsPage() {
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  className="h-8 border-destructive/30 text-destructive hover:bg-destructive/10"
+                                  className="h-8 border-destructive/30 text-destructive transition-colors hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive"
                                   disabled={isProcessing}
                                   onClick={() => handleUpdateStatus(app.id, "rejected")}
                                 >
@@ -488,9 +521,9 @@ export function ApplicationsPage() {
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="grid gap-5 py-2 text-sm">
+              <div className="grid gap-4 py-1 text-sm">
                 {/* Owner Identity */}
-                <section className="grid gap-2 rounded-xl border bg-muted/20 p-4">
+                <section className="grid gap-2 rounded-lg border border-border/80 bg-muted/20 p-3.5">
                   <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Owner Identity
                   </p>
@@ -517,7 +550,7 @@ export function ApplicationsPage() {
                 </section>
 
                 {/* Venue Overview & Location */}
-                <section className="grid gap-3 rounded-xl border bg-muted/20 p-4">
+                <section className="grid gap-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5">
                   <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Venue Overview & Location
                   </p>
@@ -543,6 +576,45 @@ export function ApplicationsPage() {
                       <p className="font-medium text-foreground">{detailApp.venue_address}</p>
                     </div>
                     <div className="sm:col-span-2">
+                      <span className="text-xs text-muted-foreground">Map Coordinates</span>
+                      {typeof detailApp.latitude === "number" &&
+                      Number.isFinite(detailApp.latitude) &&
+                      typeof detailApp.longitude === "number" &&
+                      Number.isFinite(detailApp.longitude) ? (
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-medium tabular-nums text-foreground">
+                            {detailApp.latitude.toFixed(6)}, {detailApp.longitude.toFixed(6)}
+                          </span>
+                          <a
+                            href={getApplicationMapsUrl(detailApp) ?? "#"}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-primary transition-colors hover:text-primary/80 hover:underline"
+                          >
+                            <ExternalLink className="size-3" />
+                            Open in Maps
+                          </a>
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-muted-foreground">
+                            Coordinates not saved
+                          </span>
+                          {getApplicationMapsUrl(detailApp) ? (
+                            <a
+                              href={getApplicationMapsUrl(detailApp)!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-primary transition-colors hover:text-primary/80 hover:underline"
+                            >
+                              <ExternalLink className="size-3" />
+                              Search Address in Maps
+                            </a>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                    <div className="sm:col-span-2">
                       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                         <FileText className="size-3" /> Description
                       </span>
@@ -554,7 +626,7 @@ export function ApplicationsPage() {
                 </section>
 
                 {/* Verification Proof Photos */}
-                <section className="grid gap-3 rounded-xl border bg-muted/20 p-4">
+                <section className="grid gap-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Verification Photos ({detailImages.length})
@@ -567,7 +639,7 @@ export function ApplicationsPage() {
                   ) : (
                     <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                       {detailImages.map((url, index) => (
-                        <li key={url} className="group relative overflow-hidden rounded-lg border bg-background">
+                        <li key={url} className="group relative overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
                           <a
                             href={url}
                             target="_blank"
@@ -592,7 +664,7 @@ export function ApplicationsPage() {
                 </section>
 
                 {detailApp.admin_notes ? (
-                  <section className="rounded-xl border bg-muted/20 p-4">
+                  <section className="rounded-lg border border-border/80 bg-muted/20 p-3.5">
                     <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Admin Notes
                     </p>
@@ -609,7 +681,7 @@ export function ApplicationsPage() {
                   <>
                     <Button
                       variant="outline"
-                      className="border-destructive/30 text-destructive hover:bg-destructive/10"
+                      className="border-destructive/30 text-destructive transition-colors hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive"
                       onClick={() => handleUpdateStatus(detailApp.id, "rejected")}
                     >
                       <X className="mr-1 size-4" />
@@ -665,7 +737,11 @@ export function ApplicationsPage() {
                 }
               }}
               disabled={processingId !== null}
-              className={selectedStatus === "approved" ? "bg-emerald-600 hover:bg-emerald-700" : ""}
+              className={
+                selectedStatus === "approved"
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-primary hover:bg-primary/90"
+              }
             >
               {processingId ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
               Confirm {selectedStatus}

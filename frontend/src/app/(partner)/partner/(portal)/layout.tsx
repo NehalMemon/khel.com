@@ -21,7 +21,7 @@ export default async function PartnerPortalLayout({
   children: React.ReactNode
 }) {
   const viewer = await getServerViewer()
-  if (!viewer) redirect("/partner/sign-in?next=%2Fpartner%2Foverview")
+  if (!viewer) redirect("/partner/sign-in?next=%2Fpartner%2Fdashboard")
   if (!isPartnerRole(viewer.role)) redirect("/")
   return <PartnerShell>{children}</PartnerShell>
 }

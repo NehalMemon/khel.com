@@ -43,6 +43,18 @@ function redirectWithCookies(
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const pathname = request.nextUrl.pathname
 
+  // Redirect legacy partner Overview and Bookings routes before running any server layout.
+  if (pathname === "/partner/overview" || pathname.startsWith("/partner/overview/")) {
+    const targetUrl = request.nextUrl.clone()
+    targetUrl.pathname = "/partner/dashboard"
+    return NextResponse.redirect(targetUrl)
+  }
+  if (pathname === "/partner/bookings" || pathname.startsWith("/partner/bookings/")) {
+    const targetUrl = request.nextUrl.clone()
+    targetUrl.pathname = "/partner/dashboard/bookings"
+    return NextResponse.redirect(targetUrl)
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 
@@ -109,10 +121,14 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       // `venue_staff` is intentionally not accepted: the enum value exists but
       // no RLS policy grants it tenant access yet.
       if (needsPartnerGuard && role !== "venue_owner") {
-        return copyCookies(response, NextResponse.redirect(new URL(PARTNER_SIGN_IN, request.url)))
+        const deniedUrl = new URL(PARTNER_SIGN_IN, request.url)
+        deniedUrl.searchParams.set("error", "unauthorized")
+        return copyCookies(response, NextResponse.redirect(deniedUrl))
       }
       if (needsAdminGuard && role !== "admin" && role !== "super_admin") {
-        return copyCookies(response, NextResponse.redirect(new URL(ADMIN_SIGN_IN, request.url)))
+        const deniedUrl = new URL(ADMIN_SIGN_IN, request.url)
+        deniedUrl.searchParams.set("error", "unauthorized")
+        return copyCookies(response, NextResponse.redirect(deniedUrl))
       }
     }
   } catch {

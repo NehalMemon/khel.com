@@ -35,6 +35,10 @@ import {
 import { Notice } from "@/components/app/notice"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { FreemiumLimitSheet } from "@/components/booking/freemium-limit-sheet"
+import {
+  ResourceLayoutEditor,
+  parseLayoutPosition,
+} from "@/components/partner/resource-layout-editor"
 import { HoldCountdown } from "@/components/booking/hold-countdown"
 import { SafepayCheckoutButton } from "@/components/booking/safepay-checkout-button"
 import { useAuth } from "@/components/auth/auth-provider"
@@ -163,6 +167,11 @@ export function VenueDetailPage({ slug }: { slug: string }) {
     () => (venue?.resources ?? []).filter((r) => r.is_active !== false),
     [venue],
   )
+  const hasSavedLayout = useMemo(
+    () => resources.some((r) => parseLayoutPosition(r.layout_position) !== null),
+    [resources],
+  )
+  const [showFloorMap, setShowFloorMap] = useState(false)
 
   const { zones, standaloneUnits, childrenByZone, categories } = useMemo(() => {
     const z: ResourceRow[] = []
@@ -456,28 +465,57 @@ export function VenueDetailPage({ slug }: { slug: string }) {
             </div>
           </div>
 
-          {categories.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={selectedCategory === "all" ? "default" : "outline"}
-                onClick={() => setSelectedCategory("all")}
-              >
-                All Spaces
-              </Button>
-              {categories.map((cat) => (
+          {categories.length > 0 || hasSavedLayout ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {categories.length > 0 ? (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={selectedCategory === "all" ? "default" : "outline"}
+                      onClick={() => setSelectedCategory("all")}
+                    >
+                      All Spaces
+                    </Button>
+                    {categories.map((cat) => (
+                      <Button
+                        key={cat}
+                        type="button"
+                        size="sm"
+                        variant={selectedCategory === cat ? "default" : "outline"}
+                        onClick={() => setSelectedCategory(cat)}
+                      >
+                        {cat}
+                      </Button>
+                    ))}
+                  </>
+                ) : null}
+              </div>
+
+              {hasSavedLayout ? (
                 <Button
-                  key={cat}
                   type="button"
                   size="sm"
-                  variant={selectedCategory === cat ? "default" : "outline"}
-                  onClick={() => setSelectedCategory(cat)}
+                  variant={showFloorMap ? "default" : "outline"}
+                  className={showFloorMap ? "bg-primary text-primary-foreground hover:bg-primary/90" : ""}
+                  onClick={() => setShowFloorMap((prev) => !prev)}
                 >
-                  {cat}
+                  <MapPin className="size-4" />
+                  {showFloorMap ? "Hide Map" : "View Map"}
                 </Button>
-              ))}
+              ) : null}
             </div>
+          ) : null}
+
+          {hasSavedLayout && showFloorMap ? (
+            <ResourceLayoutEditor
+              resources={resources}
+              readOnly
+              onSelectResource={(r) => {
+                if (r.category) setSelectedCategory(r.category)
+              }}
+            />
           ) : null}
 
           {filteredZones.length === 0 && filteredStandaloneUnits.length === 0 ? (

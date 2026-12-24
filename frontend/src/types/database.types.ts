@@ -66,6 +66,7 @@ export type Database = {
           customer_id: string
           end_time: string | null
           id: string
+          manual_discount_amount: number
           payment_gateway_ref: string | null
           payment_status: Database["public"]["Enums"]["payment_status"]
           resource_id: string
@@ -84,6 +85,7 @@ export type Database = {
           customer_id: string
           end_time?: string | null
           id?: string
+          manual_discount_amount?: number
           payment_gateway_ref?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
           resource_id: string
@@ -102,6 +104,7 @@ export type Database = {
           customer_id?: string
           end_time?: string | null
           id?: string
+          manual_discount_amount?: number
           payment_gateway_ref?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
           resource_id?: string
@@ -188,44 +191,167 @@ export type Database = {
       }
       notifications: {
         Row: {
-          action_link: string | null
+          body: string
+          category: string
           created_at: string
+          href: string | null
           id: string
           is_read: boolean
-          message: string
+          read_at: string | null
           title: string
-          type: Database["public"]["Enums"]["notification_type"]
           user_id: string
         }
         Insert: {
-          action_link?: string | null
+          body: string
+          category?: string
           created_at?: string
+          href?: string | null
           id?: string
           is_read?: boolean
-          message: string
+          read_at?: string | null
           title: string
-          type: Database["public"]["Enums"]["notification_type"]
           user_id: string
         }
         Update: {
-          action_link?: string | null
+          body?: string
+          category?: string
           created_at?: string
+          href?: string | null
           id?: string
           is_read?: boolean
-          message?: string
+          read_at?: string | null
           title?: string
-          type?: Database["public"]["Enums"]["notification_type"]
           user_id?: string
+        }
+        Relationships: []
+      }
+      platform_admin_invites: {
+        Row: {
+          accepted_at: string | null
+          created_at: string
+          email: string
+          expires_at: string
+          id: string
+          invited_by: string | null
+          role_id: string
+          status: string
+          token: string
+        }
+        Insert: {
+          accepted_at?: string | null
+          created_at?: string
+          email: string
+          expires_at?: string
+          id?: string
+          invited_by?: string | null
+          role_id: string
+          status?: string
+          token: string
+        }
+        Update: {
+          accepted_at?: string | null
+          created_at?: string
+          email?: string
+          expires_at?: string
+          id?: string
+          invited_by?: string | null
+          role_id?: string
+          status?: string
+          token?: string
         }
         Relationships: [
           {
-            foreignKeyName: "notifications_user_id_fkey"
-            columns: ["user_id"]
+            foreignKeyName: "platform_admin_invites_role_id_fkey"
+            columns: ["role_id"]
             isOneToOne: false
-            referencedRelation: "profiles"
+            referencedRelation: "platform_admin_roles"
             referencedColumns: ["id"]
           },
         ]
+      }
+      platform_admin_roles: {
+        Row: {
+          created_at: string
+          id: string
+          is_system_preset: boolean
+          name: string
+          permissions: Json
+          slug: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name: string
+          permissions?: Json
+          slug: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name?: string
+          permissions?: Json
+          slug?: string
+        }
+        Relationships: []
+      }
+      platform_admins: {
+        Row: {
+          assigned_by: string | null
+          created_at: string
+          id: string
+          is_active: boolean
+          role_id: string
+          user_id: string
+        }
+        Insert: {
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          role_id: string
+          user_id: string
+        }
+        Update: {
+          assigned_by?: string | null
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          role_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      platform_audit_logs: {
+        Row: {
+          action: string
+          actor_id: string | null
+          created_at: string
+          id: string
+          metadata: Json
+          target_id: string | null
+          target_type: string
+        }
+        Insert: {
+          action: string
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          metadata?: Json
+          target_id?: string | null
+          target_type: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          created_at?: string
+          id?: string
+          metadata?: Json
+          target_id?: string | null
+          target_type?: string
+        }
+        Relationships: []
       }
       profiles: {
         Row: {
@@ -233,6 +359,7 @@ export type Database = {
           created_at: string
           email: string | null
           id: string
+          must_change_password: boolean
           name: string
           phone: string | null
           platform_permissions: Json | null
@@ -245,6 +372,7 @@ export type Database = {
           created_at?: string
           email?: string | null
           id: string
+          must_change_password?: boolean
           name: string
           phone?: string | null
           platform_permissions?: Json | null
@@ -257,6 +385,7 @@ export type Database = {
           created_at?: string
           email?: string | null
           id?: string
+          must_change_password?: boolean
           name?: string
           phone?: string | null
           platform_permissions?: Json | null
@@ -278,6 +407,7 @@ export type Database = {
           id: string
           is_active: boolean | null
           is_zone: boolean
+          layout_position: Json | null
           metadata: Json
           name: string
           operational_status: string
@@ -298,6 +428,7 @@ export type Database = {
           id?: string
           is_active?: boolean | null
           is_zone?: boolean
+          layout_position?: Json | null
           metadata?: Json
           name: string
           operational_status?: string
@@ -318,6 +449,7 @@ export type Database = {
           id?: string
           is_active?: boolean | null
           is_zone?: boolean
+          layout_position?: Json | null
           metadata?: Json
           name?: string
           operational_status?: string
@@ -395,57 +527,93 @@ export type Database = {
       venue_applications: {
         Row: {
           admin_notes: string | null
+          applicant_email: string | null
           applicant_name: string
+          applicant_user_id: string | null
+          business_email: string | null
+          business_phone: string | null
           business_whatsapp: string | null
           city: string | null
           cnic: string | null
           created_at: string
           description: string | null
           email: string
+          email_verified_at: string | null
           id: string
+          last_notified_at: string | null
+          last_notified_status: string | null
+          latitude: number | null
+          longitude: number | null
           phone: string
           primary_category: string | null
+          rejection_reason: string | null
           status: Database["public"]["Enums"]["application_status"]
           updated_at: string
           venue_address: string
           venue_name: string
+          verification_expires_at: string | null
           verification_images: string[]
+          verification_token_hash: string | null
         }
         Insert: {
           admin_notes?: string | null
+          applicant_email?: string | null
           applicant_name: string
+          applicant_user_id?: string | null
+          business_email?: string | null
+          business_phone?: string | null
           business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
           created_at?: string
           description?: string | null
           email: string
+          email_verified_at?: string | null
           id?: string
+          last_notified_at?: string | null
+          last_notified_status?: string | null
+          latitude?: number | null
+          longitude?: number | null
           phone: string
           primary_category?: string | null
+          rejection_reason?: string | null
           status?: Database["public"]["Enums"]["application_status"]
           updated_at?: string
           venue_address: string
           venue_name: string
+          verification_expires_at?: string | null
           verification_images?: string[]
+          verification_token_hash?: string | null
         }
         Update: {
           admin_notes?: string | null
+          applicant_email?: string | null
           applicant_name?: string
+          applicant_user_id?: string | null
+          business_email?: string | null
+          business_phone?: string | null
           business_whatsapp?: string | null
           city?: string | null
           cnic?: string | null
           created_at?: string
           description?: string | null
           email?: string
+          email_verified_at?: string | null
           id?: string
+          last_notified_at?: string | null
+          last_notified_status?: string | null
+          latitude?: number | null
+          longitude?: number | null
           phone?: string
           primary_category?: string | null
+          rejection_reason?: string | null
           status?: Database["public"]["Enums"]["application_status"]
           updated_at?: string
           venue_address?: string
           venue_name?: string
+          verification_expires_at?: string | null
           verification_images?: string[]
+          verification_token_hash?: string | null
         }
         Relationships: []
       }
@@ -530,6 +698,99 @@ export type Database = {
         }
         Relationships: []
       }
+      venue_audit_logs: {
+        Row: {
+          action: string
+          actor_id: string | null
+          created_at: string
+          entity_id: string | null
+          entity_type: string
+          id: string
+          metadata: Json
+          venue_id: string
+        }
+        Insert: {
+          action: string
+          actor_id?: string | null
+          created_at?: string
+          entity_id?: string | null
+          entity_type: string
+          id?: string
+          metadata?: Json
+          venue_id: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          created_at?: string
+          entity_id?: string | null
+          entity_type?: string
+          id?: string
+          metadata?: Json
+          venue_id?: string
+        }
+        Relationships: []
+      }
+      venue_members: {
+        Row: {
+          created_at: string
+          id: string
+          invited_by: string | null
+          is_active: boolean
+          role_id: string
+          user_id: string
+          venue_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          invited_by?: string | null
+          is_active?: boolean
+          role_id: string
+          user_id: string
+          venue_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          invited_by?: string | null
+          is_active?: boolean
+          role_id?: string
+          user_id?: string
+          venue_id?: string
+        }
+        Relationships: []
+      }
+      venue_roles: {
+        Row: {
+          created_at: string
+          id: string
+          is_system_preset: boolean
+          name: string
+          permissions: Json
+          slug: string
+          venue_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name: string
+          permissions?: Json
+          slug: string
+          venue_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_system_preset?: boolean
+          name?: string
+          permissions?: Json
+          slug?: string
+          venue_id?: string | null
+        }
+        Relationships: []
+      }
       venue_team: {
         Row: {
           created_at: string | null
@@ -579,6 +840,7 @@ export type Database = {
           area_id: string | null
           avatar_url: string | null
           avg_rating: number
+          banner_url: string | null
           brand_group_id: string | null
           business_email: string | null
           business_phone: string | null
@@ -587,10 +849,13 @@ export type Database = {
           created_at: string
           description: string | null
           id: string
+          latitude: number | null
+          longitude: number | null
           max_advance_booking_days: number | null
           name: string
           operating_hours: Json | null
-          owner_id: string
+          owner_id: string | null
+          pending_owner_email: string | null
           slug: string
           status: Database["public"]["Enums"]["venue_status"]
           subscription_tier: string | null
@@ -602,6 +867,7 @@ export type Database = {
           area_id?: string | null
           avatar_url?: string | null
           avg_rating?: number
+          banner_url?: string | null
           brand_group_id?: string | null
           business_email?: string | null
           business_phone?: string | null
@@ -610,10 +876,13 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           max_advance_booking_days?: number | null
           name: string
           operating_hours?: Json | null
-          owner_id: string
+          owner_id?: string | null
+          pending_owner_email?: string | null
           slug: string
           status?: Database["public"]["Enums"]["venue_status"]
           subscription_tier?: string | null
@@ -625,6 +894,7 @@ export type Database = {
           area_id?: string | null
           avatar_url?: string | null
           avg_rating?: number
+          banner_url?: string | null
           brand_group_id?: string | null
           business_email?: string | null
           business_phone?: string | null
@@ -633,10 +903,13 @@ export type Database = {
           created_at?: string
           description?: string | null
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           max_advance_booking_days?: number | null
           name?: string
           operating_hours?: Json | null
-          owner_id?: string
+          owner_id?: string | null
+          pending_owner_email?: string | null
           slug?: string
           status?: Database["public"]["Enums"]["venue_status"]
           subscription_tier?: string | null
@@ -657,8 +930,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      approve_venue_application: {
+        Args: { p_application_id: string; p_notes?: string }
+        Returns: string
+      }
       calculate_resource_hourly_rate: {
         Args: { p_resource_id: string }
+        Returns: number
+      }
+      claim_pending_venue_ownership: {
+        Args: Record<PropertyKey, never>
         Returns: number
       }
       confirm_booking_with_payment: {
@@ -672,6 +953,26 @@ export type Database = {
       get_available_time_chips: {
         Args: { p_category: string; p_target_date: string; p_venue_id: string }
         Returns: Json
+      }
+      get_my_platform_admin_context: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      get_my_venue_permissions: {
+        Args: { p_venue_id: string }
+        Returns: Json
+      }
+      get_venue_analytics: {
+        Args: { p_end_ts: string; p_start_ts: string; p_venue_id: string }
+        Returns: Json
+      }
+      has_platform_permission: {
+        Args: { p_permission: string }
+        Returns: boolean
+      }
+      has_venue_permission: {
+        Args: { p_permission: string; p_venue_id: string }
+        Returns: boolean
       }
       hold_resource_time: {
         Args: {
@@ -690,6 +991,10 @@ export type Database = {
         }[]
       }
       is_admin: { Args: never; Returns: boolean }
+      reject_venue_application: {
+        Args: { p_application_id: string; p_reason: string }
+        Returns: undefined
+      }
       release_expired_holds: { Args: never; Returns: undefined }
       search_venues_nearby: {
         Args: { p_lat: number; p_lon: number; p_radius_km: number }
@@ -706,7 +1011,11 @@ export type Database = {
       }
     }
     Enums: {
-      application_status: "pending" | "approved" | "rejected"
+      application_status:
+        | "awaiting_email_verification"
+        | "pending"
+        | "approved"
+        | "rejected"
       booking_status:
         | "pending"
         | "confirmed"
@@ -868,7 +1177,7 @@ export const Constants = {
   },
   public: {
     Enums: {
-      application_status: ["pending", "approved", "rejected"],
+      application_status: ["awaiting_email_verification", "pending", "approved", "rejected"],
       booking_status: [
         "pending",
         "confirmed",

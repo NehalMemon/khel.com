@@ -1,4 +1,5 @@
-import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
+import { AppError, invokeEdgeFunction } from "@/lib/errors"
+import { isSupabaseConfigured } from "@/lib/supabase-browser"
 
 /**
  * Checkout orchestration seam.
@@ -71,15 +72,20 @@ export async function createPendingBooking(
   if (options.holdLogId) body.hold_log_id = options.holdLogId
   if (options.extras && options.extras.length > 0) body.extras = options.extras
 
-  const { data, error } = await getSupabaseBrowserClient().functions.invoke(
-    "initiate-checkout",
-    { body },
-  )
-  if (error) throw new Error(error.message || "Could not start checkout.")
-  const payload = (data ?? {}) as InitiateCheckoutResponse
-  if (payload.error) throw new Error(payload.error)
-  if (!payload.booking_id) {
-    throw new Error("The checkout session could not be created. Please try again.")
+  const payload = await invokeEdgeFunction<InitiateCheckoutResponse>("initiate-checkout", {
+    body,
+    operation: "initiate_checkout",
+    fallbackMessage: "Could not start checkout.",
+  })
+  if (!payload?.booking_id) {
+    throw new AppError({
+      code: "EDGE_FUNCTION_ERROR",
+      source: "edge_function",
+      operation: "initiate_checkout",
+      userMessage: "The checkout session could not be created. Please try again.",
+      rawBody: payload,
+      retryable: false,
+    })
   }
   return {
     bookingId: payload.booking_id,

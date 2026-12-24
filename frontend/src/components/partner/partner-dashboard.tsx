@@ -13,27 +13,16 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Notice } from "@/components/app/notice"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { MetricCard } from "@/components/app/metric-card"
 import { StatusBadge } from "@/components/app/status-badge"
-import { DraftVenueSetupWizard } from "@/components/partner/draft-venue-setup-wizard"
-import { VenueManager } from "@/components/partner/venue-manager"
 import { useAuth } from "@/components/auth/auth-provider"
 import {
   usePartnerBookings,
   usePartnerVenues,
   useSubmitVenueMutation,
 } from "@/hooks/use-partner-data"
-import type { VenueWithResources } from "@/lib/queries/partner"
 import { formatCurrency, getErrorMessage, isPendingPhone } from "@/lib/utils"
 
 export function PartnerDashboard() {
@@ -42,7 +31,6 @@ export function PartnerDashboard() {
   const bookingsQuery = usePartnerBookings(profile?.id ?? null)
   const submitMutation = useSubmitVenueMutation()
   const [actionError, setActionError] = useState<string | null>(null)
-  const [managedVenueId, setManagedVenueId] = useState("")
 
   const venues = venuesQuery.data ?? []
   const courts = venues.flatMap((venue) => venue.resources)
@@ -54,10 +42,6 @@ export function PartnerDashboard() {
     0,
   )
   const phonePending = isPendingPhone(profile?.phone)
-  const managedVenue: VenueWithResources | undefined =
-    managedVenueId === "new"
-      ? undefined
-      : (venues.find((venue) => venue.id === managedVenueId) ?? venues[0])
 
   async function submitForReview(venueId: string) {
     setActionError(null)
@@ -161,20 +145,28 @@ export function PartnerDashboard() {
         />
       ) : null}
 
-      {venues.some((venue) => venue.status === "draft") ? (
-        <DraftVenueSetupWizard
-          key={
-            managedVenue?.status === "draft"
-              ? managedVenue.id
-              : venues.find((venue) => venue.status === "draft")?.id
-          }
-          venue={
-            managedVenue?.status === "draft"
-              ? managedVenue
-              : (venues.find((venue) => venue.status === "draft") ?? venues[0])
-          }
-          phonePending={phonePending}
-        />
+      {venues.length > 0 ? (
+        <Card className="border-border bg-card">
+          <CardContent className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold">Setup Progress</p>
+              <p className="text-xs text-muted-foreground">
+                Manage venue details, weekly operating timings, and rooms/courts on their dedicated pages.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild size="sm" variant="outline">
+                <Link href="/partner/dashboard/venues">Venues</Link>
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <Link href="/partner/dashboard/hours">Operating Timings</Link>
+              </Button>
+              <Button asChild size="sm" className="bg-primary text-primary-foreground hover:bg-primary/90">
+                <Link href="/partner/dashboard/resources">Venue Layout</Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       ) : null}
 
       {venues.length > 0 ? (
@@ -241,34 +233,6 @@ export function PartnerDashboard() {
             })}
           </CardContent>
         </Card>
-      ) : null}
-
-      {profile && venues.length > 0 ? (
-        <div className="grid max-w-md gap-2">
-          <Label htmlFor="managed-venue">Venue to edit</Label>
-          <Select value={managedVenue?.id ?? "new"} onValueChange={setManagedVenueId}>
-            <SelectTrigger id="managed-venue" className="h-11 w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {venues.map((venue) => (
-                <SelectItem key={venue.id} value={venue.id}>
-                  {venue.name}
-                </SelectItem>
-              ))}
-              <SelectItem value="new">Create another venue</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      ) : null}
-
-      {profile ? (
-        <VenueManager
-          key={managedVenue?.id ?? "new"}
-          ownerId={profile.id}
-          venue={managedVenue}
-          disabled={phonePending}
-        />
       ) : null}
 
       <Notice tone="info" title="Review workflow">

@@ -5,12 +5,13 @@ import { usePathname, useRouter } from "next/navigation"
 import {
   BarChart3,
   Boxes,
+  Building2,
   CalendarDays,
   ClipboardList,
+  Clock,
   LayoutDashboard,
   LogOut,
   MapPinned,
-  MonitorPlay,
   UserRound,
   Users,
 } from "lucide-react"
@@ -19,14 +20,15 @@ import { useAuth } from "@/components/auth/auth-provider"
 import { cn } from "@/lib/utils"
 
 const navigation = [
-  { href: "/partner/overview", label: "Overview", icon: LayoutDashboard },
-  { href: "/partner/dashboard", label: "Timeline POS", icon: MonitorPlay },
-  { href: "/partner/resources", label: "Resources", icon: Boxes },
+  { href: "/partner/dashboard", label: "Overview", icon: LayoutDashboard },
+  { href: "/partner/dashboard/venues", label: "Venues", icon: Building2 },
+  { href: "/partner/dashboard/hours", label: "Operating Timings", icon: Clock },
+  { href: "/partner/dashboard/resources", label: "Venue Layout", icon: Boxes },
   { href: "/partner/courts", label: "Courts", icon: BarChart3 },
   { href: "/partner/schedule", label: "Schedule", icon: CalendarDays },
-  { href: "/partner/bookings", label: "Bookings", icon: ClipboardList },
+  { href: "/partner/dashboard/bookings", label: "Bookings", icon: ClipboardList },
   { href: "/partner/team", label: "Team", icon: Users },
-  { href: "/partner/profile", label: "Profile", icon: UserRound },
+  { href: "/partner/dashboard/profile", label: "Profile", icon: UserRound },
 ]
 
 function isActive(pathname: string, href: string): boolean {

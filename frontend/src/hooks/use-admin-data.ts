@@ -156,3 +156,105 @@ export function useApproveVenueApplicationMutation() {
     ["admin", "venues"],
   ])
 }
+
+import {
+  addPlatformAdminByEmail,
+  approveVenueApplicationRpc,
+  fetchMyLatestApplication,
+  fetchMyPlatformAdminContext,
+  fetchPlatformAdminRoles,
+  fetchPlatformAdmins,
+  fetchPlatformApplications,
+  fetchPlatformAuditLogs,
+  rejectVenueApplication,
+  removePlatformAdmin,
+} from "@/lib/queries/admin"
+
+export function useMyPlatformAdminContext(enabled = true) {
+  return useQuery({
+    queryKey: ["admin", "context"],
+    queryFn: fetchMyPlatformAdminContext,
+    enabled,
+  })
+}
+
+export function useMyLatestApplication(email: string | null) {
+  return useQuery({
+    queryKey: ["partner", "my-application", email],
+    queryFn: () => fetchMyLatestApplication(email!),
+    enabled: Boolean(email),
+  })
+}
+
+export function usePlatformApplications() {
+  return useQuery({
+    queryKey: ["admin", "applications"],
+    queryFn: fetchPlatformApplications,
+  })
+}
+
+export function useApproveApplicationMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ applicationId, notes }: { applicationId: string; notes?: string }) =>
+      approveVenueApplicationRpc(applicationId, notes),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "applications"] })
+      void queryClient.invalidateQueries({ queryKey: ["admin", "logs"] })
+    },
+  })
+}
+
+export function useRejectApplicationMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ applicationId, reason }: { applicationId: string; reason: string }) =>
+      rejectVenueApplication(applicationId, reason),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "applications"] })
+      void queryClient.invalidateQueries({ queryKey: ["admin", "logs"] })
+    },
+  })
+}
+
+export function usePlatformAdminRoles() {
+  return useQuery({
+    queryKey: ["admin", "roles"],
+    queryFn: fetchPlatformAdminRoles,
+  })
+}
+
+export function usePlatformAdmins() {
+  return useQuery({
+    queryKey: ["admin", "admins"],
+    queryFn: fetchPlatformAdmins,
+  })
+}
+
+export function useAddPlatformAdminMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: { email: string; roleId: string; assignedBy: string }) =>
+      addPlatformAdminByEmail(params),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "admins"] })
+    },
+  })
+}
+
+export function useRemovePlatformAdminMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (adminId: string) => removePlatformAdmin(adminId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "admins"] })
+    },
+  })
+}
+
+export function usePlatformAuditLogs() {
+  return useQuery({
+    queryKey: ["admin", "logs"],
+    queryFn: fetchPlatformAuditLogs,
+  })
+}
