@@ -6,13 +6,9 @@ import { useEffect, type ReactNode } from "react"
 import {
   Building2,
   CalendarCheck2,
-  Clock,
-  FileText,
-  Layers,
   LayoutDashboard,
   Settings,
   ShieldAlert,
-  Tag,
   UserCircle2,
   Users,
 } from "lucide-react"
@@ -23,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/components/auth/auth-provider"
 import { ErrorAlert } from "@/components/app/error-alert"
 import { WorkspaceShell, type WorkspaceNavGroup } from "@/components/layout/workspace-shell"
+import { NewLocationModalProvider } from "@/components/partner/new-location-modal"
 import { VenueMapPicker } from "@/components/partner/venue-map-picker"
 import {
   VenuePermissionsProvider,
@@ -36,6 +33,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
   const { user, profile, isAuthenticated, isLoading: authLoading, signOut } = useAuth()
   const {
     venues,
+    isMultiBranch,
     brandProfile,
     isLoading,
     isOwner,
@@ -82,7 +80,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
         <ShieldAlert className="mx-auto size-10 text-muted-foreground" />
         <h1 className="mt-4 text-xl font-bold">Partner sign-in required</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Sign in with your venue partner account to access analytics and branch controls.
+          Sign in with your venue partner account to access analytics and venue controls.
         </p>
         <Button asChild className="mt-6">
           <Link href="/partner/sign-in">Sign in to Partner Portal</Link>
@@ -173,23 +171,20 @@ function DashboardShell({ children }: { children: ReactNode }) {
         ...(can("manage_bookings")
           ? [{ href: "/partner/dashboard/bookings", label: "Bookings", icon: CalendarCheck2 }]
           : []),
-        ...(can("edit_venue_profile")
+        ...(can("edit_venue_profile") ||
+        can("manage_zones") ||
+        can("toggle_maintenance") ||
+        can("apply_manual_discount")
           ? [
-              { href: "/partner/dashboard/venues", label: "Venues", icon: Building2 },
-              { href: "/partner/dashboard/hours", label: "Operating Timings", icon: Clock },
+              {
+                href: "/partner/dashboard/venues",
+                label: isMultiBranch ? "Venues & Branches" : "Venue",
+                icon: Building2,
+              },
             ]
           : []),
-        ...(can("manage_zones") || can("toggle_maintenance")
-          ? [{ href: "/partner/dashboard/resources", label: "Venue Layout", icon: Layers }]
-          : []),
-        ...(can("apply_manual_discount") || can("manage_zones")
-          ? [{ href: "/partner/dashboard/pricing", label: "Pricing & Add-ons", icon: Tag }]
-          : []),
         ...(can("manage_team")
-          ? [{ href: "/partner/dashboard/team", label: "Staff & Roles", icon: Users }]
-          : []),
-        ...(can("view_logs")
-          ? [{ href: "/partner/dashboard/logs", label: "Audit Logs", icon: FileText }]
+          ? [{ href: "/partner/dashboard/team", label: "Team & Access", icon: Users }]
           : []),
         { href: "/partner/dashboard/settings", label: "Settings", icon: Settings },
         { href: "/partner/dashboard/profile", label: "Profile", icon: UserCircle2 },
@@ -225,7 +220,7 @@ function DashboardShell({ children }: { children: ReactNode }) {
           />
         </div>
       ) : null}
-      {children}
+      <NewLocationModalProvider>{children}</NewLocationModalProvider>
     </WorkspaceShell>
   )
 }

@@ -13,6 +13,8 @@ export interface StaffBranchAssignment {
 
 export interface CreateBranchInput {
   name: string
+  areaLabel?: string
+  city?: string
   slug?: string
   address: string
   description?: string
@@ -28,6 +30,8 @@ export interface LocalBranchRecord {
   id: string
   owner_id: string
   name: string
+  area_label?: string | null
+  city?: string | null
   slug: string
   address: string
   description: string | null
@@ -50,6 +54,8 @@ export interface BranchSummary {
   id: string
   ownerId: string
   name: string
+  areaLabel: string | null
+  city: string | null
   slug: string
   address: string
   description: string | null
@@ -94,9 +100,41 @@ export function getBrandInitials(
 }
 
 const BRANCH_STORAGE_PREFIX = "khel:partner-branches:"
+const AREA_LABELS_PREFIX = "khel:branch-area-labels:"
 const STAFF_SCOPE_PREFIX = "khel:staff-branch-scopes:"
 const BRAND_PROFILE_PREFIX = "khel:partner-brand:"
 const LOCAL_BRANCH_PREFIX = "local-branch-"
+
+export function readBranchAreaLabels(
+  ownerId: string | null | undefined,
+): Record<string, string> {
+  if (!ownerId || typeof window === "undefined") return {}
+  try {
+    const raw = window.localStorage.getItem(`${AREA_LABELS_PREFIX}${ownerId}`)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string" && v.trim()) out[k] = v.trim()
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function writeBranchAreaLabels(
+  ownerId: string,
+  map: Record<string, string>,
+): void {
+  if (typeof window === "undefined") return
+  try {
+    window.localStorage.setItem(`${AREA_LABELS_PREFIX}${ownerId}`, JSON.stringify(map))
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
 
 export function readBrandProfile(
   ownerId: string | null | undefined,
@@ -174,6 +212,7 @@ export function deriveBrandNameFromVenues(venues: VenueWithResources[]): string 
 
 export function buildBranchSummaryMap(
   venues: VenueWithResources[],
+  areaLabels: Record<string, string> = {},
 ): { byId: Record<string, BranchSummary>; order: string[] } {
   const byId: Record<string, BranchSummary> = {}
   const order: string[] = []
@@ -182,10 +221,17 @@ export function buildBranchSummaryMap(
     const roomCount = resources.filter((r) => r.is_zone).length
     const units = resources.filter((r) => !r.is_zone)
     const activeUnitCount = units.filter((u) => u.operational_status !== "maintenance").length
+    const typed = venue as VenueWithResources & {
+      area_label?: string | null
+      city?: string | null
+    }
+    const storedLabel = areaLabels[venue.id]?.trim() || typed.area_label?.trim() || null
     byId[venue.id] = {
       id: venue.id,
       ownerId: venue.owner_id ?? "",
       name: venue.name,
+      areaLabel: storedLabel,
+      city: typeof typed.city === "string" && typed.city.trim() ? typed.city.trim() : null,
       slug: venue.slug,
       address: venue.address,
       description: venue.description ?? null,
@@ -266,6 +312,8 @@ export function buildLocalBranchRecord(
     id,
     owner_id: ownerId,
     name: input.name.trim(),
+    area_label: input.areaLabel?.trim() || null,
+    city: input.city?.trim() || null,
     slug,
     address: input.address.trim(),
     description: input.description?.trim() || null,
@@ -298,6 +346,8 @@ export function toVenueWithResources(record: LocalBranchRecord): VenueWithResour
     id: record.id,
     owner_id: record.owner_id,
     name: record.name,
+    area_label: record.area_label ?? null,
+    city: record.city ?? null,
     slug: record.slug,
     address: record.address,
     description: record.description,

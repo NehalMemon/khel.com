@@ -3,20 +3,17 @@
 import Link from "next/link"
 import { useState, type ChangeEvent } from "react"
 import {
-  Building2,
   Camera,
   Check,
-  Globe,
-  ImageIcon,
+  KeyRound,
   LoaderCircle,
+  LogOut,
   Mail,
-  MapPin,
   Pencil,
   Phone,
-  Plus,
   ShieldCheck,
-  Sparkles,
   Trash2,
+  User,
   UserCircle2,
   X,
 } from "lucide-react"
@@ -24,75 +21,47 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
 import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import { useAuth } from "@/components/auth/auth-provider"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { normalizeError, type AppError } from "@/lib/errors"
-import { getBrandInitials, type BrandProfile } from "@/lib/partner-branches"
+import { getBrandInitials } from "@/lib/partner-branches"
 
-type BrandTextField =
-  | "brandName"
-  | "headquartersCity"
-  | "supportEmail"
-  | "supportPhone"
-  | "website"
-  | "tagline"
+type OperatorField = "fullName" | "phone"
 
+interface LocalOperatorDetails {
+  fullName: string
+  phone: string
+}
+
+const OPERATOR_STORAGE_PREFIX = "khel:operator-profile:"
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"]
 
-const FIELD_META: ReadonlyArray<{
-  key: BrandTextField
-  label: string
-  placeholder: string
-  type?: "text" | "email" | "url" | "textarea"
-  icon: typeof Sparkles
-  colSpan?: boolean
-}> = [
-  {
-    key: "brandName",
-    label: "Brand Name",
-    placeholder: "e.g. The Gamer Republic",
-    icon: Sparkles,
-  },
-  {
-    key: "headquartersCity",
-    label: "Headquarters City",
-    placeholder: "e.g. Karachi",
-    icon: MapPin,
-  },
-  {
-    key: "supportEmail",
-    label: "Brand Contact Email",
-    placeholder: "hello@brand.pk",
-    type: "email",
-    icon: Mail,
-  },
-  {
-    key: "supportPhone",
-    label: "Brand Contact Phone",
-    placeholder: "021-3456789",
-    icon: Phone,
-  },
-  {
-    key: "website",
-    label: "Website / Social Link",
-    placeholder: "https://thegamerrepublic.pk",
-    type: "url",
-    icon: Globe,
-    colSpan: true,
-  },
-  {
-    key: "tagline",
-    label: "Brand Tagline",
-    placeholder: "Short overview describing your brand across all branches...",
-    type: "textarea",
-    icon: Sparkles,
-    colSpan: true,
-  },
-]
+function readOperatorDetails(userId: string | undefined, fallbackName: string): LocalOperatorDetails {
+  const defaults: LocalOperatorDetails = { fullName: fallbackName, phone: "" }
+  if (!userId || typeof window === "undefined") return defaults
+  try {
+    const raw = window.localStorage.getItem(`${OPERATOR_STORAGE_PREFIX}${userId}`)
+    if (!raw) return defaults
+    const parsed = JSON.parse(raw) as Partial<LocalOperatorDetails>
+    return {
+      fullName:
+        typeof parsed.fullName === "string" && parsed.fullName.trim()
+          ? parsed.fullName
+          : defaults.fullName,
+      phone: typeof parsed.phone === "string" ? parsed.phone : "",
+    }
+  } catch {
+    return defaults
+  }
+}
+
+function writeOperatorDetails(userId: string, details: LocalOperatorDetails): void {
+  if (typeof window === "undefined") return
+  window.localStorage.setItem(`${OPERATOR_STORAGE_PREFIX}${userId}`, JSON.stringify(details))
+}
 
 function readFileAsCompressedDataUrl(file: File, maxWidth: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -133,36 +102,37 @@ function readFileAsCompressedDataUrl(file: File, maxWidth: number): Promise<stri
 }
 
 export default function PartnerProfilePage() {
-  const { user, profile } = useAuth()
-  const {
-    venues,
-    branchesById,
-    brandProfile,
-    updateBrandProfile,
-    isOwner,
-    roleName,
-    permissions,
-    setSelectedBranchId,
-  } = useVenuePermissions()
+  const { user, profile, signOut } = useAuth()
+  const { brandProfile, updateBrandProfile, isOwner, roleName, permissions } =
+    useVenuePermissions()
 
-  const [editingField, setEditingField] = useState<BrandTextField | null>(null)
+  const fallbackName = profile?.name ?? user?.email?.split("@")[0] ?? "Operator"
+  const [operatorDetails, setOperatorDetails] = useState<LocalOperatorDetails>(() =>
+    readOperatorDetails(user?.id, fallbackName),
+  )
+  const [syncedUserId, setSyncedUserId] = useState<string | undefined>(user?.id)
+
+  if (user?.id !== syncedUserId) {
+    setSyncedUserId(user?.id)
+    setOperatorDetails(readOperatorDetails(user?.id, fallbackName))
+  }
+
+  const [editingField, setEditingField] = useState<OperatorField | null>(null)
   const [fieldDraft, setFieldDraft] = useState("")
-  const [busyMedia, setBusyMedia] = useState<"banner" | "avatar" | null>(null)
+  const [busyAvatar, setBusyAvatar] = useState(false)
   const [error, setError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
+  const avatarUrl = brandProfile.brandAvatarUrl || profile?.avatar_url || null
+  const initials = getBrandInitials(operatorDetails.fullName, user?.email)
   const activePermissions = Object.entries(permissions)
     .filter(([, allowed]) => Boolean(allowed))
     .map(([key]) => key)
 
-  const publishedCount = venues.filter((v) => v.status === "published").length
-  const brandInitials = getBrandInitials(brandProfile.brandName, profile?.name ?? user?.email)
-  const canEditBrand = isOwner
-
-  function startFieldEdit(key: BrandTextField) {
+  function startFieldEdit(field: OperatorField) {
     setError(null)
-    setEditingField(key)
-    setFieldDraft(brandProfile[key] ?? "")
+    setEditingField(field)
+    setFieldDraft(operatorDetails[field])
   }
 
   function cancelFieldEdit() {
@@ -171,14 +141,14 @@ export default function PartnerProfilePage() {
     setFieldDraft("")
   }
 
-  function saveField(key: BrandTextField) {
+  function saveField(field: OperatorField) {
     setError(null)
     const trimmed = fieldDraft.trim()
-    if (key === "brandName" && !trimmed) {
+    if (field === "fullName" && !trimmed) {
       setError(
-        normalizeError("Brand name cannot be empty.", {
+        normalizeError("Full name cannot be empty.", {
           source: "ui",
-          operation: "validate_brand_profile",
+          operation: "validate_operator_profile",
           httpStatus: 400,
           log: false,
         }),
@@ -186,25 +156,21 @@ export default function PartnerProfilePage() {
       return
     }
     try {
-      const patch: Partial<Omit<BrandProfile, "updatedAt">> = { [key]: trimmed }
-      updateBrandProfile(patch)
+      const next: LocalOperatorDetails = { ...operatorDetails, [field]: trimmed }
+      setOperatorDetails(next)
+      if (user?.id) writeOperatorDetails(user.id, next)
       setEditingField(null)
       setFieldDraft("")
-      const label = FIELD_META.find((m) => m.key === key)?.label ?? "Brand profile"
-      setNotice(`${label} updated.`)
+      setNotice(field === "fullName" ? "Saved. Name updated." : "Saved. Phone number updated.")
     } catch (err) {
-      setError(normalizeError(err, { source: "ui", operation: "save_brand_profile" }))
+      setError(normalizeError(err, { source: "ui", operation: "save_operator_profile" }))
     }
   }
 
-  async function handleMediaUpload(
-    kind: "banner" | "avatar",
-    event: ChangeEvent<HTMLInputElement>,
-  ) {
+  async function handleAvatarUpload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] ?? null
     event.currentTarget.value = ""
     if (!file) return
-
     setError(null)
     setNotice(null)
 
@@ -212,7 +178,7 @@ export default function PartnerProfilePage() {
       setError(
         normalizeError("Upload a JPG, PNG, or WebP image.", {
           source: "ui",
-          operation: `upload_brand_${kind}`,
+          operation: "upload_operator_avatar",
           httpStatus: 400,
           log: false,
         }),
@@ -223,7 +189,7 @@ export default function PartnerProfilePage() {
       setError(
         normalizeError("Image must be 5 MB or smaller.", {
           source: "ui",
-          operation: `upload_brand_${kind}`,
+          operation: "upload_operator_avatar",
           httpStatus: 400,
           log: false,
         }),
@@ -231,60 +197,38 @@ export default function PartnerProfilePage() {
       return
     }
 
-    setBusyMedia(kind)
+    setBusyAvatar(true)
     try {
-      const maxWidth = kind === "banner" ? 1200 : 320
-      const dataUrl = await readFileAsCompressedDataUrl(file, maxWidth)
-      updateBrandProfile(
-        kind === "banner" ? { brandBannerUrl: dataUrl } : { brandAvatarUrl: dataUrl },
-      )
-      setNotice(
-        kind === "banner"
-          ? "Brand cover banner updated."
-          : "Brand avatar updated across the sidebar and top bar.",
-      )
+      const dataUrl = await readFileAsCompressedDataUrl(file, 320)
+      updateBrandProfile({ brandAvatarUrl: dataUrl })
+      setNotice("Saved. Profile photo updated.")
     } catch (err) {
-      setError(
-        normalizeError(err, {
-          source: "ui",
-          operation: `upload_brand_${kind}`,
-        }),
-      )
+      setError(normalizeError(err, { source: "ui", operation: "upload_operator_avatar" }))
     } finally {
-      setBusyMedia(null)
+      setBusyAvatar(false)
     }
   }
 
-  function handleMediaRemove(kind: "banner" | "avatar") {
+  function handleAvatarRemove() {
     setError(null)
     setNotice(null)
     try {
-      updateBrandProfile(
-        kind === "banner" ? { brandBannerUrl: null } : { brandAvatarUrl: null },
-      )
-      setNotice(kind === "banner" ? "Brand cover banner removed." : "Brand avatar removed.")
+      updateBrandProfile({ brandAvatarUrl: null })
+      setNotice("Saved. Profile photo removed.")
     } catch (err) {
-      setError(normalizeError(err, { source: "ui", operation: `remove_brand_${kind}` }))
+      setError(normalizeError(err, { source: "ui", operation: "remove_operator_avatar" }))
     }
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto max-w-3xl space-y-6">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-foreground">
           <UserCircle2 className="size-5 text-[#a21c78]" />
-          Brand &amp; Account Profile
+          Profile
         </h1>
         <p className="text-sm text-muted-foreground">
-          Manage your brand cover banner, brand avatar, and identity details. Per-branch galleries
-          and layouts live in{" "}
-          <Link
-            href="/partner/dashboard/venues"
-            className="font-medium text-[#a21c78] hover:underline dark:text-[#F0ABDC]"
-          >
-            Venues &amp; Branches
-          </Link>
-          .
+          Manage your personal account details, security, and active session.
         </p>
       </div>
 
@@ -302,334 +246,215 @@ export default function PartnerProfilePage() {
         </Notice>
       ) : null}
 
-      {/* Brand Cover Banner + Overlapping Brand Avatar + Inline Pencil Rows */}
-      <Card className="overflow-hidden border-border bg-card text-foreground">
-        <div className="group relative h-44 w-full bg-gradient-to-r from-[#121420] via-[#2b1329] to-[#a21c78]/75 sm:h-52">
-          {brandProfile.brandBannerUrl ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={brandProfile.brandBannerUrl}
-              alt={`${brandProfile.brandName} cover banner`}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center text-white/75">
-              <div className="flex items-center gap-2 text-xs font-medium">
-                <ImageIcon className="size-4" />
-                <span>No brand cover banner uploaded yet</span>
-              </div>
-            </div>
-          )}
-
-          {canEditBrand ? (
-            <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-xs transition-colors hover:bg-black/85">
-                {busyMedia === "banner" ? (
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                ) : (
-                  <Camera className="size-3.5" />
-                )}
-                <span>{brandProfile.brandBannerUrl ? "Change Banner" : "Upload Banner"}</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  disabled={busyMedia !== null}
-                  onChange={(e) => void handleMediaUpload("banner", e)}
-                />
-              </label>
-              {brandProfile.brandBannerUrl ? (
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="secondary"
-                  disabled={busyMedia !== null}
-                  onClick={() => handleMediaRemove("banner")}
-                  aria-label="Remove brand cover banner"
-                  className="bg-black/70 text-white hover:bg-destructive hover:text-white"
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-
-        <CardContent className="relative space-y-6 pb-6 pt-0">
-          {/* Overlapping Brand Avatar / Logo */}
-          <div className="-mt-12 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex items-end gap-4">
-              <div className="relative size-24 shrink-0 sm:size-28">
-                <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full border-4 border-card bg-[#a21c78] text-2xl font-extrabold text-white shadow-md">
-                  {brandProfile.brandAvatarUrl ? (
+      {/* Operator Account Details */}
+      <Card className="border-border bg-card text-foreground">
+        <CardHeader className="border-b border-border pb-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-4">
+              <div className="relative size-16 shrink-0">
+                <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full border-2 border-border bg-[#a21c78] text-lg font-extrabold text-white shadow-xs">
+                  {avatarUrl ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={brandProfile.brandAvatarUrl}
-                      alt={`${brandProfile.brandName} avatar`}
+                      src={avatarUrl}
+                      alt={`${operatorDetails.fullName} avatar`}
                       className="h-full w-full rounded-full object-cover"
                     />
                   ) : (
-                    <span>{brandInitials}</span>
+                    <span>{initials}</span>
                   )}
                 </div>
-
-                {canEditBrand ? (
-                  <label
-                    aria-label={brandProfile.brandAvatarUrl ? "Change brand avatar" : "Upload brand avatar"}
-                    title={brandProfile.brandAvatarUrl ? "Change brand avatar" : "Upload brand avatar"}
-                    className="absolute bottom-0 right-0 flex size-8 cursor-pointer items-center justify-center rounded-full border-2 border-card bg-[#a21c78] text-white shadow-sm transition-colors hover:bg-[#8e1869]"
-                  >
-                    {busyMedia === "avatar" ? (
-                      <LoaderCircle className="size-3.5 animate-spin" />
-                    ) : (
-                      <Camera className="size-3.5" />
-                    )}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      className="hidden"
-                      disabled={busyMedia !== null}
-                      onChange={(e) => void handleMediaUpload("avatar", e)}
-                    />
-                  </label>
-                ) : null}
+                <label
+                  aria-label={avatarUrl ? "Change profile photo" : "Upload profile photo"}
+                  title={avatarUrl ? "Change profile photo" : "Upload profile photo"}
+                  className="absolute -bottom-0.5 -right-0.5 flex size-6 cursor-pointer items-center justify-center rounded-full border-2 border-card bg-[#a21c78] text-white shadow-xs transition-colors hover:bg-[#8e1869]"
+                >
+                  {busyAvatar ? (
+                    <LoaderCircle className="size-3 animate-spin" />
+                  ) : (
+                    <Camera className="size-3" />
+                  )}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={busyAvatar}
+                    onChange={(e) => void handleAvatarUpload(e)}
+                  />
+                </label>
               </div>
 
-              <div className="pb-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Partner Brand
-                </p>
-                <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-                  {brandProfile.brandName}
-                </h2>
-                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-                  <Badge className="bg-[#a21c78]/10 text-[#a21c78] hover:bg-[#a21c78]/10 dark:bg-[#a21c78]/20 dark:text-[#F0ABDC]">
-                    {isOwner ? "Brand Owner" : roleName}
+              <div>
+                <h2 className="text-lg font-bold text-foreground">{operatorDetails.fullName}</h2>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <Badge className="bg-[#a21c78]/10 text-[11px] font-medium text-[#a21c78] hover:bg-[#a21c78]/10 dark:bg-[#a21c78]/20 dark:text-[#F0ABDC]">
+                    {isOwner ? "Owner" : roleName}
                   </Badge>
-                  <Badge className="bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/15 tabular-nums dark:text-emerald-400">
-                    {publishedCount} / {venues.length} branches live
-                  </Badge>
+                  {avatarUrl ? (
+                    <button
+                      type="button"
+                      onClick={handleAvatarRemove}
+                      className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive"
+                    >
+                      <Trash2 className="size-3" />
+                      Remove photo
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>
-
-            {canEditBrand && brandProfile.brandAvatarUrl ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => handleMediaRemove("avatar")}
-                className="w-fit text-xs text-muted-foreground hover:text-destructive"
-              >
-                <Trash2 className="size-3.5" />
-                Remove Avatar
-              </Button>
-            ) : null}
           </div>
+        </CardHeader>
 
-          {/* Inline Pencil-Gated Brand Fields */}
+        <CardContent className="space-y-4 pt-5">
           <dl className="grid gap-3 text-sm sm:grid-cols-2">
-            {FIELD_META.map((field) => {
-              const Icon = field.icon
-              const isEditing = editingField === field.key
-              const currentValue = brandProfile[field.key] ?? ""
-              const isDirty = isEditing && fieldDraft !== currentValue
-
-              return (
-                <div
-                  key={field.key}
-                  className={`rounded-xl border border-border bg-background p-3.5 ${
-                    field.colSpan ? "sm:col-span-2" : ""
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <Icon className="size-3.5 text-[#a21c78]" />
-                      {field.label}
-                    </dt>
-                    {canEditBrand && !isEditing ? (
+            {/* Full Name */}
+            <div className="rounded-xl border border-border bg-background p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <User className="size-3.5 text-[#a21c78]" />
+                  Full Name
+                </dt>
+                {editingField !== "fullName" ? (
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Edit full name"
+                    onClick={() => startFieldEdit("fullName")}
+                    className="text-muted-foreground hover:text-[#a21c78]"
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+              {editingField !== "fullName" ? (
+                <dd className="mt-1 font-medium text-foreground">{operatorDetails.fullName}</dd>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  <Input
+                    autoFocus
+                    value={fieldDraft}
+                    onChange={(e) => setFieldDraft(e.target.value)}
+                    placeholder="Your full name"
+                    className="h-8 bg-card text-sm"
+                  />
+                  {fieldDraft !== operatorDetails.fullName ? (
+                    <div className="flex justify-end gap-1.5">
+                      <Button type="button" size="xs" variant="outline" onClick={cancelFieldEdit}>
+                        <X className="size-3" />
+                        Cancel
+                      </Button>
                       <Button
                         type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label={`Edit ${field.label}`}
-                        onClick={() => startFieldEdit(field.key)}
-                        className="text-muted-foreground hover:text-[#a21c78]"
+                        size="xs"
+                        onClick={() => saveField("fullName")}
+                        className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
                       >
-                        <Pencil className="size-3.5" />
+                        <Check className="size-3" />
+                        Save
                       </Button>
-                    ) : null}
-                  </div>
-
-                  {!isEditing ? (
-                    <dd className="mt-1 font-medium text-foreground">
-                      {currentValue || (
-                        <span className="font-normal text-muted-foreground">Not specified</span>
-                      )}
-                    </dd>
+                    </div>
                   ) : (
-                    <div className="mt-2 space-y-2.5">
-                      {field.type === "textarea" ? (
-                        <Textarea
-                          rows={2}
-                          autoFocus
-                          value={fieldDraft}
-                          onChange={(e) => setFieldDraft(e.target.value)}
-                          placeholder={field.placeholder}
-                          className="bg-card text-sm"
-                        />
-                      ) : (
-                        <Input
-                          type={field.type ?? "text"}
-                          autoFocus
-                          value={fieldDraft}
-                          onChange={(e) => setFieldDraft(e.target.value)}
-                          placeholder={field.placeholder}
-                          className="h-9 bg-card text-sm"
-                        />
-                      )}
-
-                      {isDirty ? (
-                        <div className="flex items-center justify-end gap-2">
-                          <Button type="button" size="xs" variant="outline" onClick={cancelFieldEdit}>
-                            <X className="size-3.5" />
-                            Cancel
-                          </Button>
-                          <Button
-                            type="button"
-                            size="xs"
-                            onClick={() => saveField(field.key)}
-                            className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
-                          >
-                            <Check className="size-3.5" />
-                            Save
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="flex justify-end">
-                          <Button type="button" size="xs" variant="ghost" onClick={cancelFieldEdit}>
-                            Done
-                          </Button>
-                        </div>
-                      )}
+                    <div className="flex justify-end">
+                      <Button type="button" size="xs" variant="ghost" onClick={cancelFieldEdit}>
+                        Done
+                      </Button>
                     </div>
                   )}
                 </div>
-              )
-            })}
-          </dl>
-        </CardContent>
-      </Card>
+              )}
+            </div>
 
-      {/* Managed Branches Preview */}
-      <Card className="border-border bg-card text-foreground">
-        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Building2 className="size-4 text-[#a21c78]" />
-              Managed Branches ({venues.length})
-            </CardTitle>
-            <CardDescription>
-              Per-branch photos, layouts, operating timings, and coordinates are managed per branch.
-            </CardDescription>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {isOwner ? (
-              <Button
-                asChild
-                size="sm"
-                className="w-fit bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
-              >
-                <Link href="/partner/dashboard/venues?create=1">
-                  <Plus className="size-3.5" />
-                  Add Branch
-                </Link>
-              </Button>
-            ) : null}
-            <Button asChild size="sm" variant="outline" className="w-fit border-border bg-card">
-              <Link href="/partner/dashboard/venues">Open Venues &amp; Branches</Link>
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {venues.map((branch) => {
-            const summary = branchesById[branch.id]
-            return (
-              <div
-                key={branch.id}
-                className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-background p-3.5"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-sm font-semibold text-foreground">{branch.name}</p>
-                    <Badge
-                      className={
-                        branch.status === "published"
-                          ? "bg-emerald-500/15 text-[10px] text-emerald-700 capitalize dark:text-emerald-400"
-                          : "bg-amber-500/15 text-[10px] text-amber-700 capitalize dark:text-amber-400"
-                      }
-                    >
-                      {branch.status}
-                    </Badge>
-                  </div>
-                  <p className="line-clamp-1 text-xs text-muted-foreground">{branch.address}</p>
-                  <p className="text-[11px] tabular-nums text-muted-foreground">
-                    {summary?.roomCount ?? 0} rooms · {summary?.unitCount ?? 0} units
-                  </p>
-                </div>
-                <Button
-                  asChild
-                  size="xs"
-                  variant="outline"
-                  className="w-fit border-border bg-card hover:border-[#a21c78]/50 hover:text-[#a21c78]"
-                  onClick={() => setSelectedBranchId(branch.id)}
-                >
-                  <Link href={`/partner/dashboard/venues/${encodeURIComponent(branch.id)}`}>
-                    Manage Branch &amp; Media
-                  </Link>
-                </Button>
+            {/* Phone */}
+            <div className="rounded-xl border border-border bg-background p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <Phone className="size-3.5 text-[#a21c78]" />
+                  Phone
+                </dt>
+                {editingField !== "phone" ? (
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="Edit phone"
+                    onClick={() => startFieldEdit("phone")}
+                    className="text-muted-foreground hover:text-[#a21c78]"
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                ) : null}
               </div>
-            )
-          })}
-        </CardContent>
-      </Card>
+              {editingField !== "phone" ? (
+                <dd className="mt-1 font-medium tabular-nums text-foreground">
+                  {operatorDetails.phone || (
+                    <span className="font-normal text-muted-foreground">Not added</span>
+                  )}
+                </dd>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  <Input
+                    autoFocus
+                    type="tel"
+                    value={fieldDraft}
+                    onChange={(e) => setFieldDraft(e.target.value)}
+                    placeholder="0300-1234567"
+                    className="h-8 bg-card text-sm tabular-nums"
+                  />
+                  {fieldDraft !== operatorDetails.phone ? (
+                    <div className="flex justify-end gap-1.5">
+                      <Button type="button" size="xs" variant="outline" onClick={cancelFieldEdit}>
+                        <X className="size-3" />
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        onClick={() => saveField("phone")}
+                        className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+                      >
+                        <Check className="size-3" />
+                        Save
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <Button type="button" size="xs" variant="ghost" onClick={cancelFieldEdit}>
+                        Done
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
-      {/* Account & Session Details */}
-      <Card className="border-border bg-card text-foreground">
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="size-5 text-[#a21c78]" />
-            <CardTitle className="text-base">Account &amp; Session Details</CardTitle>
-          </div>
-          <CardDescription>Signed-in operator identity and active workspace permissions.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4 text-sm">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-border bg-background p-3">
-              <p className="text-xs text-muted-foreground">Operator Name</p>
-              <p className="mt-0.5 font-medium">{profile?.name ?? "—"}</p>
+            {/* Login Email */}
+            <div className="rounded-xl border border-border bg-background p-3.5 sm:col-span-2">
+              <dt className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <Mail className="size-3.5 text-[#a21c78]" />
+                Login Email
+              </dt>
+              <dd className="mt-1 break-all font-medium text-foreground">
+                {user?.email ?? "—"}
+              </dd>
             </div>
-            <div className="rounded-xl border border-border bg-background p-3">
-              <p className="text-xs text-muted-foreground">Login Email</p>
-              <p className="mt-0.5 truncate font-medium">{user?.email ?? "—"}</p>
-            </div>
-            <div className="rounded-xl border border-border bg-background p-3">
-              <p className="text-xs text-muted-foreground">Workspace Role</p>
-              <p className="mt-0.5 font-medium">{isOwner ? "Owner" : roleName}</p>
-            </div>
-          </div>
+          </dl>
 
-          <div>
-            <p className="mb-2 text-xs font-medium text-muted-foreground">Assigned Permissions</p>
+          <div className="border-t border-border pt-4">
+            <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <ShieldCheck className="size-3.5 text-[#a21c78]" />
+              Workspace Access
+            </p>
             <div className="flex flex-wrap gap-1.5">
               {isOwner ? (
                 <Badge className="bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400">
-                  Full Brand &amp; Branch Owner Access
+                  Full Owner Access
                 </Badge>
               ) : activePermissions.length > 0 ? (
                 activePermissions.map((perm) => (
                   <Badge key={perm} variant="outline" className="border-border text-[11px]">
-                    {perm}
+                    {perm.replaceAll("_", " ")}
                   </Badge>
                 ))
               ) : (
@@ -637,6 +462,48 @@ export default function PartnerProfilePage() {
               )}
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Password & Security */}
+      <Card className="border-border bg-card text-foreground">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <KeyRound className="size-4 text-[#a21c78]" />
+            Password &amp; Security
+          </CardTitle>
+          <CardDescription>Keep your sign-in credentials secure.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-muted-foreground">
+            Update your password anytime. You will remain signed in on this device.
+          </p>
+          <Button asChild size="sm" variant="outline" className="w-fit border-border bg-background">
+            <Link href="/auth/setup-password">Change Password</Link>
+          </Button>
+        </CardContent>
+      </Card>
+
+      {/* Session Controls */}
+      <Card className="border-border bg-card text-foreground">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <LogOut className="size-4 text-[#a21c78]" />
+            Session
+          </CardTitle>
+          <CardDescription>Signed in as {user?.email ?? "active user"}.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex justify-end">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void signOut()}
+            className="border-destructive/30 text-destructive hover:bg-destructive/10"
+          >
+            <LogOut className="size-3.5" />
+            Sign Out
+          </Button>
         </CardContent>
       </Card>
     </div>

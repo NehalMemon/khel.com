@@ -5,6 +5,17 @@ import { Grid3X3, Layers, LoaderCircle, Move, Plus, Save, Trash2 } from "lucide-
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { Json, ResourceRow } from "@/lib/database.types"
+import {
+  getRemainingMinutes,
+  makeOccupancyKey,
+  type OccupancySession,
+} from "@/lib/partner-occupancy"
+import {
+  formatCompactPkr,
+  getEffectiveUnitPrice,
+  getRoomWideDiscountBadge,
+  type PricingRuleRecord,
+} from "@/lib/partner-pricing"
 import { formatCurrency } from "@/lib/utils"
 
 export interface LayoutPosition {
@@ -22,21 +33,22 @@ export interface LayoutUpdateItem {
 }
 
 const GRID_SIZE = 20
-const COLLISION_GAP = GRID_SIZE
 const DEFAULT_CANVAS_WIDTH = 960
-const MIN_CANVAS_HEIGHT = 560
-const DEFAULT_ROOM_W = 320
-const DEFAULT_ROOM_H = 220
+const MIN_CANVAS_HEIGHT = 600
+const DEFAULT_ROOM_W = 340
+const DEFAULT_ROOM_H = 240
 const DEFAULT_UNIT_W = 180
-const DEFAULT_UNIT_H = 80
-const UNIT_W = 132
-const UNIT_H = 64
-const MIN_ROOM_W = Math.ceil(DEFAULT_ROOM_W / 1.5 / GRID_SIZE) * GRID_SIZE
-const MAX_ROOM_W = Math.floor((DEFAULT_ROOM_W * 1.5) / GRID_SIZE) * GRID_SIZE
-const MIN_ROOM_H = Math.ceil(DEFAULT_ROOM_H / 1.5 / GRID_SIZE) * GRID_SIZE
-const MAX_ROOM_H = Math.floor((DEFAULT_ROOM_H * 1.5) / GRID_SIZE) * GRID_SIZE
+const DEFAULT_UNIT_H = 84
+const BAY_MIN_W = 84
+const BAY_H = 60
+const MIN_ROOM_W = 200
+const MAX_ROOM_W = 800
+const MIN_ROOM_H = 160
+const MAX_ROOM_H = 680
 const MIN_UNIT_W = 110
 const MIN_UNIT_H = 56
+const DRAG_CLICK_THRESHOLD_PX = 5
+const MAX_CLICK_DURATION_MS = 250
 
 function snap(value: number): number {
   return Math.round(value / GRID_SIZE) * GRID_SIZE
@@ -46,6 +58,16 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max))
 }
 
+function readModeBadge(room: ResourceRow): string {
+  if (room.container_booking_mode === "bundle_only") return "Full Buyout"
+  const m = room.metadata
+  if (m && typeof m === "object" && !Array.isArray(m)) {
+    const mode = (m as Record<string, Json | undefined>).booking_mode
+    if (mode === "open_lobby") return "Open Lobby"
+  }
+  return "Hybrid"
+}
+
 function rectsOverlap(a: LayoutPosition, b: LayoutPosition, padding = 12): boolean {
   return !(
     a.x + a.w + padding <= b.x ||
@@ -53,69 +75,6 @@ function rectsOverlap(a: LayoutPosition, b: LayoutPosition, padding = 12): boole
     a.y + a.h + padding <= b.y ||
     b.y + b.h + padding <= a.y
   )
-}
-
-function resolveRoomCollisions(
-  anchorId: string,
-  anchorPos: LayoutPosition,
-  roomIds: string[],
-  basePositions: Record<string, LayoutPosition>,
-  canvasWidth: number,
-  gap = COLLISION_GAP,
-): Record<string, LayoutPosition> {
-  const nextMap: Record<string, LayoutPosition> = {}
-  for (const id of roomIds) {
-    if (basePositions[id]) nextMap[id] = { ...basePositions[id] }
-  }
-  nextMap[anchorId] = { ...anchorPos }
-
-  const queue: string[] = [anchorId]
-  const maxIterations = Math.max(60, roomIds.length * roomIds.length * 4)
-  let iterations = 0
-
-  while (queue.length > 0 && iterations < maxIterations) {
-    iterations += 1
-    const moverId = queue.shift()!
-    const mover = nextMap[moverId]
-    if (!mover) continue
-
-    const sortedOthers = roomIds
-      .filter((id) => id !== moverId && id !== anchorId && Boolean(nextMap[id]))
-      .sort((a, b) => {
-        const pa = nextMap[a]
-        const pb = nextMap[b]
-        if (pa.y !== pb.y) return pa.y - pb.y
-        if (pa.x !== pb.x) return pa.x - pb.x
-        return a.localeCompare(b)
-      })
-
-    for (const otherId of sortedOthers) {
-      const other = nextMap[otherId]
-      if (!other || !rectsOverlap(mover, other, gap)) continue
-
-      const overlapRight = mover.x + mover.w + gap - other.x
-      const overlapDown = mover.y + mover.h + gap - other.y
-      const pushRightX = snap(mover.x + mover.w + gap)
-      const pushDownY = snap(mover.y + mover.h + gap)
-      const canPushRight = pushRightX + other.w <= canvasWidth
-
-      let pushed: LayoutPosition
-      if (other.y > mover.y && overlapDown <= overlapRight) {
-        pushed = { ...other, y: Math.max(other.y, pushDownY) }
-      } else if (canPushRight) {
-        pushed = { ...other, x: pushRightX }
-      } else {
-        pushed = { ...other, y: Math.max(other.y, pushDownY) }
-      }
-
-      if (pushed.x !== other.x || pushed.y !== other.y) {
-        nextMap[otherId] = pushed
-        queue.push(otherId)
-      }
-    }
-  }
-
-  return nextMap
 }
 
 function findFreeSlot(
@@ -178,8 +137,8 @@ function buildAutoPositions(
         ? clamp(existing.h, MIN_ROOM_H, MAX_ROOM_H)
         : Math.max(MIN_UNIT_H, existing.h)
       const pos: LayoutPosition = {
-        x: clamp(existing.x, 0, Math.max(0, canvasWidth - w)),
-        y: Math.max(0, existing.y),
+        x: Math.max(0, snap(existing.x)),
+        y: Math.max(0, snap(existing.y)),
         w,
         h,
         rotation: 0,
@@ -212,6 +171,13 @@ function buildAutoPositions(
   return result
 }
 
+type PointerStartState = {
+  x: number
+  y: number
+  timestamp: number
+  didDrag: boolean
+}
+
 type DragState = {
   id: string
   isZone: boolean
@@ -226,6 +192,10 @@ type DragState = {
 
 export function ResourceLayoutEditor({
   resources,
+  pricingRules = [],
+  branchId = null,
+  occupancySessions = {},
+  nowMs,
   readOnly = false,
   isSaving = false,
   selectedId: controlledSelectedId,
@@ -237,6 +207,10 @@ export function ResourceLayoutEditor({
   onCreateUnit,
 }: {
   resources: ResourceRow[]
+  pricingRules?: PricingRuleRecord[]
+  branchId?: string | null
+  occupancySessions?: Record<string, OccupancySession>
+  nowMs?: number
   readOnly?: boolean
   isSaving?: boolean
   selectedId?: string | null
@@ -251,6 +225,8 @@ export function ResourceLayoutEditor({
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const roomRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const dragRef = useRef<DragState | null>(null)
+  const pointerDownRef = useRef<PointerStartState | null>(null)
+  const suppressClickRef = useRef(false)
 
   const [canvasWidth, setCanvasWidth] = useState(DEFAULT_CANVAS_WIDTH)
   const [draftPositions, setDraftPositions] = useState<Record<string, LayoutPosition>>({})
@@ -260,6 +236,7 @@ export function ResourceLayoutEditor({
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set())
   const [uncontrolledSelectedId, setUncontrolledSelectedId] = useState<string | null>(null)
   const [dropTargetRoomId, setDropTargetRoomId] = useState<string | null>(null)
+  const [activeDragId, setActiveDragId] = useState<string | null>(null)
 
   const selectedId =
     controlledSelectedId !== undefined ? controlledSelectedId : uncontrolledSelectedId
@@ -357,14 +334,20 @@ export function ResourceLayoutEditor({
     return count
   }, [dirtyIds, resourceIds])
 
-  const effectiveCanvasHeight = useMemo(() => {
+  const { effectiveCanvasWidth, effectiveCanvasHeight } = useMemo(() => {
+    let maxRight = canvasWidth
     let maxBottom = MIN_CANVAS_HEIGHT
     for (const r of [...rooms, ...standaloneUnits]) {
       const pos = positions[r.id]
-      if (pos) maxBottom = Math.max(maxBottom, pos.y + pos.h + 40)
+      if (!pos) continue
+      maxRight = Math.max(maxRight, pos.x + pos.w + 80)
+      maxBottom = Math.max(maxBottom, pos.y + pos.h + 80)
     }
-    return maxBottom
-  }, [rooms, standaloneUnits, positions])
+    return {
+      effectiveCanvasWidth: maxRight,
+      effectiveCanvasHeight: maxBottom,
+    }
+  }, [rooms, standaloneUnits, positions, canvasWidth])
 
   function findHoveredRoom(clientX: number, clientY: number): string | null {
     for (const room of rooms) {
@@ -390,13 +373,20 @@ export function ResourceLayoutEditor({
   ) {
     if (readOnly) return
     event.stopPropagation()
+    suppressClickRef.current = false
+    pointerDownRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      timestamp: event.timeStamp,
+      didDrag: false,
+    }
     const currentParent = effectiveParentMap.get(resource.id) ?? null
     const orig =
       positions[resource.id] ?? {
         x: 20,
         y: 20,
-        w: resource.is_zone ? 280 : 180,
-        h: resource.is_zone ? 160 : 80,
+        w: resource.is_zone ? DEFAULT_ROOM_W : DEFAULT_UNIT_W,
+        h: resource.is_zone ? DEFAULT_ROOM_H : DEFAULT_UNIT_H,
         rotation: 0,
       }
     const basePositions: Record<string, LayoutPosition> = {}
@@ -424,10 +414,12 @@ export function ResourceLayoutEditor({
     if (!drag || readOnly) return
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+    if (Math.hypot(dx, dy) > DRAG_CLICK_THRESHOLD_PX) {
       drag.moved = true
+      if (pointerDownRef.current) pointerDownRef.current.didDrag = true
     }
     if (!drag.moved) return
+    if (activeDragId !== drag.id) setActiveDragId(drag.id)
 
     if (!drag.isZone && drag.mode === "move") {
       setDropTargetRoomId(findHoveredRoom(event.clientX, event.clientY))
@@ -440,55 +432,21 @@ export function ResourceLayoutEditor({
 
     let next: LayoutPosition
     if (drag.mode === "move") {
-      const maxX = Math.max(0, snap(canvasWidth - drag.orig.w))
-      const maxY = Math.max(0, snap(effectiveCanvasHeight - drag.orig.h + 120))
       next = {
         ...drag.orig,
-        x: clamp(snap(drag.orig.x + dx), 0, maxX),
-        y: clamp(snap(drag.orig.y + dy), 0, maxY),
+        x: Math.max(0, snap(drag.orig.x + dx)),
+        y: Math.max(0, snap(drag.orig.y + dy)),
       }
     } else {
       const minW = drag.isZone ? MIN_ROOM_W : MIN_UNIT_W
       const minH = drag.isZone ? MIN_ROOM_H : MIN_UNIT_H
-      const maxW = drag.isZone
-        ? Math.min(MAX_ROOM_W, Math.max(minW, Math.floor((canvasWidth - drag.orig.x) / GRID_SIZE) * GRID_SIZE))
-        : Math.max(minW, Math.floor((canvasWidth - drag.orig.x) / GRID_SIZE) * GRID_SIZE)
-      const maxH = drag.isZone ? MAX_ROOM_H : Math.max(minH, 400)
+      const maxW = drag.isZone ? MAX_ROOM_W : 600
+      const maxH = drag.isZone ? MAX_ROOM_H : 400
       next = {
         ...drag.orig,
         w: clamp(snap(drag.orig.w + dx), minW, maxW),
         h: clamp(snap(drag.orig.h + dy), minH, maxH),
       }
-    }
-
-    if (drag.isZone) {
-      const roomIds = rooms.map((r) => r.id)
-      const resolved = resolveRoomCollisions(
-        drag.id,
-        next,
-        roomIds,
-        drag.basePositions,
-        canvasWidth,
-        COLLISION_GAP,
-      )
-      setDraftPositions((prev) => ({ ...prev, ...resolved }))
-      const nextDirty = new Set(drag.preDragDirtyIds)
-      for (const id of roomIds) {
-        const before = drag.basePositions[id]
-        const after = resolved[id]
-        if (
-          after &&
-          (!before ||
-            before.x !== after.x ||
-            before.y !== after.y ||
-            before.w !== after.w ||
-            before.h !== after.h)
-        ) {
-          nextDirty.add(id)
-        }
-      }
-      setDirtyIds(nextDirty)
-      return
     }
 
     setDraftPositions((prev) => ({ ...prev, [drag.id]: next }))
@@ -497,6 +455,19 @@ export function ResourceLayoutEditor({
       updated.add(drag.id)
       return updated
     })
+  }
+
+  function handlePointerCancel(event: React.PointerEvent<HTMLElement>) {
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      // Ignore if capture was already released.
+    }
+    suppressClickRef.current = true
+    pointerDownRef.current = null
+    dragRef.current = null
+    setDropTargetRoomId(null)
+    setActiveDragId(null)
   }
 
   function handlePointerUp(event: React.PointerEvent<HTMLElement>) {
@@ -508,15 +479,24 @@ export function ResourceLayoutEditor({
       // Ignore if capture was already released.
     }
 
-    const wasClick = !drag.moved
-    const targetRoomId = !drag.isZone && drag.mode === "move" && drag.moved
-      ? findHoveredRoom(event.clientX, event.clientY)
-      : null
+    const startState = pointerDownRef.current
+    const didDrag = Boolean(drag.moved || startState?.didDrag)
+    const elapsedMs = startState ? event.timeStamp - startState.timestamp : 0
+    const isLongPress = elapsedMs > MAX_CLICK_DURATION_MS
+    const shouldSuppressClick = didDrag || isLongPress
+    suppressClickRef.current = shouldSuppressClick
 
+    const targetRoomId =
+      !drag.isZone && drag.mode === "move" && didDrag
+        ? findHoveredRoom(event.clientX, event.clientY)
+        : null
+
+    pointerDownRef.current = null
     dragRef.current = null
     setDropTargetRoomId(null)
+    setActiveDragId(null)
 
-    if (wasClick) {
+    if (!shouldSuppressClick) {
       setSelectedId(drag.id)
       const resource = resourceById.get(drag.id)
       if (resource) onSelectResource?.(resource)
@@ -586,15 +566,15 @@ export function ResourceLayoutEditor({
       {!readOnly ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Move className="size-4 text-primary" />
+            <Move className="size-4 text-[#a21c78]" />
             <span>
-              Drag Rooms or Units ({GRID_SIZE}px grid). Drop a Unit inside a Room to assign it, or
-              outside to make it standalone.
+              Freeform floor plan ({GRID_SIZE}px snap grid). Drag room headers anywhere or drop
+              units across zones.
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {activeDirtyCount > 0 ? (
-              <Badge className="bg-[#F97316]/15 text-orange-700 dark:text-orange-400 hover:bg-[#F97316]/15 tabular-nums">
+              <Badge className="bg-[#F97316]/15 text-orange-700 tabular-nums hover:bg-[#F97316]/15 dark:text-orange-400">
                 {activeDirtyCount} unsaved
               </Badge>
             ) : null}
@@ -605,23 +585,10 @@ export function ResourceLayoutEditor({
                 variant="outline"
                 disabled={isSaving}
                 onClick={onCreateRoom}
-                className="border-border bg-card"
+                className="border-[#a21c78]/35 text-[#a21c78] hover:border-[#a21c78] hover:bg-[#a21c78]/10 dark:text-[#F0ABDC]"
               >
                 <Plus className="size-3.5" />
-                New Room
-              </Button>
-            ) : null}
-            {onCreateUnit ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={isSaving}
-                onClick={() => onCreateUnit(undefined, false)}
-                className="border-border bg-card"
-              >
-                <Plus className="size-3.5" />
-                Add Unit
+                Add Room
               </Button>
             ) : null}
             <Button
@@ -640,7 +607,7 @@ export function ResourceLayoutEditor({
               size="sm"
               disabled={isSaving || activeDirtyCount === 0}
               onClick={() => void handleSave()}
-              className="bg-primary text-primary-foreground hover:bg-primary/90"
+              className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
             >
               {isSaving ? (
                 <LoaderCircle className="size-3.5 animate-spin" />
@@ -655,250 +622,404 @@ export function ResourceLayoutEditor({
 
       <div
         ref={containerRef}
-        className="w-full max-w-none overflow-x-auto rounded-2xl border border-border bg-background p-2 sm:p-3"
+        className="w-full max-w-none overflow-auto rounded-2xl border border-border bg-background p-2 sm:p-3"
       >
-          <div
-            ref={canvasRef}
-            onClick={handleCanvasBackgroundClick}
-            className="relative w-full max-w-none rounded-xl border border-border bg-card"
-            style={{
-              minWidth: "100%",
-              height: effectiveCanvasHeight,
-              backgroundImage:
-                "linear-gradient(to right, color-mix(in srgb, var(--border) 65%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--border) 65%, transparent) 1px, transparent 1px)",
-              backgroundSize: `${GRID_SIZE}px ${GRID_SIZE}px`,
-            }}
-          >
-            {rooms.map((room) => {
-              const pos = positions[room.id]
-              if (!pos) return null
-              const children = childrenByRoom.get(room.id) ?? []
-              const width = Math.min(clamp(pos.w, MIN_ROOM_W, MAX_ROOM_W), canvasWidth)
-              const height = clamp(pos.h, MIN_ROOM_H, MAX_ROOM_H)
-              const isMaint = room.operational_status === "maintenance"
-              const isSelected = selectedId === room.id
-              const isDropTarget = dropTargetRoomId === room.id
+        <div
+          ref={canvasRef}
+          onClick={handleCanvasBackgroundClick}
+          className="relative rounded-xl border border-border/80 bg-card/60"
+          style={{
+            width: effectiveCanvasWidth,
+            height: effectiveCanvasHeight,
+            backgroundImage:
+              "radial-gradient(color-mix(in srgb, var(--foreground) 14%, transparent) 1px, transparent 1px)",
+            backgroundSize: `${GRID_SIZE}px ${GRID_SIZE}px`,
+          }}
+        >
+          {rooms.map((room) => {
+            const pos = positions[room.id]
+            if (!pos) return null
+            const children = childrenByRoom.get(room.id) ?? []
+            const activeCount = children.filter(
+              (u) => u.operational_status !== "maintenance" && room.operational_status !== "maintenance",
+            ).length
+            const width = clamp(pos.w, MIN_ROOM_W, MAX_ROOM_W)
+            const height = clamp(pos.h, MIN_ROOM_H, MAX_ROOM_H)
+            const isMaint = room.operational_status === "maintenance"
+            const isSelected = selectedId === room.id
+            const isDragging = activeDragId === room.id
+            const isDropTarget = dropTargetRoomId === room.id
+            const roomBadge = getRoomWideDiscountBadge(room, pricingRules)
 
-              return (
+            return (
+              <div
+                key={room.id}
+                data-resource-card="true"
+                ref={(el) => {
+                  roomRefs.current[room.id] = el
+                }}
+                onPointerDown={(e) => {
+                  suppressClickRef.current = false
+                  pointerDownRef.current = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    timestamp: e.timeStamp,
+                    didDrag: false,
+                  }
+                }}
+                onPointerMove={(e) => {
+                  const start = pointerDownRef.current
+                  if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > DRAG_CLICK_THRESHOLD_PX) {
+                    start.didDrag = true
+                  }
+                }}
+                onPointerCancel={() => {
+                  pointerDownRef.current = null
+                  suppressClickRef.current = true
+                }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const start = pointerDownRef.current
+                  const shouldIgnore =
+                    suppressClickRef.current ||
+                    Boolean(start?.didDrag) ||
+                    Boolean(start && e.timeStamp - start.timestamp > MAX_CLICK_DURATION_MS)
+                  suppressClickRef.current = false
+                  pointerDownRef.current = null
+                  if (shouldIgnore) return
+                  setSelectedId(room.id)
+                  onSelectResource?.(room)
+                }}
+                style={{
+                  left: pos.x,
+                  top: pos.y,
+                  width,
+                  height,
+                }}
+                className={`group absolute flex select-none flex-col rounded-2xl border-2 p-3 transition-[box-shadow,border-color,background-color] ${
+                  isDragging
+                    ? "z-30 shadow-xl ring-2 ring-[#a21c78]/50"
+                    : isSelected
+                      ? "z-20 shadow-md"
+                      : "z-10 shadow-sm"
+                } ${
+                  isDropTarget
+                    ? "border-[#a21c78] bg-[#a21c78]/12 ring-2 ring-[#a21c78]/40"
+                    : isSelected
+                      ? "border-[#a21c78] bg-card ring-2 ring-[#a21c78]/30"
+                      : isMaint
+                        ? "border-[#F97316] bg-amber-500/[0.08]"
+                        : "border-[#a21c78]/35 bg-card/95 backdrop-blur-xs"
+                }`}
+              >
+                {/* Zone Floor-Plan Header (drag handle) */}
                 <div
-                  key={room.id}
-                  data-resource-card="true"
-                  ref={(el) => {
-                    roomRefs.current[room.id] = el
-                  }}
                   onPointerDown={(e) => handlePointerDown(e, room, "move")}
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
-                  style={{
-                    left: Math.min(pos.x, Math.max(0, canvasWidth - width)),
-                    top: pos.y,
-                    width,
-                    height,
-                    touchAction: readOnly ? "auto" : "none",
-                  }}
-                  className={`group absolute flex select-none flex-col rounded-2xl border-2 p-2.5 shadow-xs transition-all ${
-                    readOnly
-                      ? "cursor-pointer hover:ring-2 hover:ring-primary/40"
-                      : "cursor-grab active:cursor-grabbing"
-                  } ${
-                    isDropTarget
-                      ? "border-primary bg-primary/10 ring-2 ring-primary/40"
-                      : isSelected
-                        ? "border-primary bg-primary/5 ring-2 ring-primary/30"
-                        : isMaint
-                          ? "border-[#F97316] bg-amber-500/10"
-                          : "border-primary/45 bg-primary-soft/60"
+                  onPointerCancel={handlePointerCancel}
+                  style={{ touchAction: readOnly ? "auto" : "none" }}
+                  className={`mb-2.5 flex items-start justify-between gap-2 border-b border-border/80 pb-2 ${
+                    readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
                   }`}
                 >
-                  <div className="mb-2 flex items-center justify-between gap-2 border-b border-primary/15 pb-1.5">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <Layers className="size-3.5 shrink-0 text-primary" />
-                      <span className="truncate text-xs font-semibold text-foreground">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <Layers className="size-3.5 shrink-0 text-[#a21c78]" />
+                      <span className="truncate text-xs font-bold tracking-tight text-foreground">
                         {room.name}
                       </span>
-                      <Badge className="h-4 bg-primary/10 px-1.5 text-[10px] text-primary hover:bg-primary/10 tabular-nums">
-                        {children.length}
-                      </Badge>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!readOnly && onDeleteResource ? (
-                        <button
-                          type="button"
-                          aria-label={`Delete ${room.name}`}
-                          title="Delete Room"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onDeleteResource(room)
-                          }}
-                          className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-100 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <Badge className="h-4 bg-muted px-1.5 text-[9px] font-medium text-foreground hover:bg-muted">
+                        {readModeBadge(room)}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className="h-4 border-border px-1.5 text-[9px] font-medium tabular-nums text-muted-foreground"
+                      >
+                        {activeCount}/{children.length} active
+                      </Badge>
+                      {roomBadge ? (
+                        <Badge
+                          title={roomBadge.title}
+                          className="h-4 bg-[#a21c78] px-1.5 text-[9px] font-semibold tabular-nums text-white hover:bg-[#a21c78]"
                         >
-                          <Trash2 className="size-3.5" />
-                        </button>
+                          {roomBadge.label}
+                        </Badge>
                       ) : null}
-                      <span
-                        className={`size-2 shrink-0 rounded-full ${
-                          isMaint ? "bg-[#F97316]" : "bg-[#10B981]"
-                        }`}
-                      />
                     </div>
                   </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {!readOnly && onDeleteResource ? (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${room.name}`}
+                        title="Delete Room"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onDeleteResource(room)
+                        }}
+                        className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-100 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    ) : null}
+                    <span
+                      title={isMaint ? "Out of Service" : "Active"}
+                      className={`size-2 shrink-0 rounded-full ${
+                        isMaint ? "bg-[#F97316]" : "bg-[#10B981]"
+                      }`}
+                    />
+                  </div>
+                </div>
 
-                  {children.length === 0 ? (
-                    <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-primary/25 text-[11px] text-muted-foreground">
-                      Drop Units here or use + Add Unit
-                    </div>
-                  ) : (
-                    <div className="flex flex-1 flex-wrap content-start gap-2 overflow-y-auto pr-0.5">
-                      {children.map((unit) => {
-                        const unitMaint = unit.operational_status === "maintenance" || isMaint
-                        const unitSelected = selectedId === unit.id
-                        return (
-                          <div
-                            key={unit.id}
-                            data-resource-card="true"
-                            onPointerDown={(e) => handlePointerDown(e, unit, "move")}
-                            onPointerMove={handlePointerMove}
-                            onPointerUp={handlePointerUp}
-                            style={{ width: UNIT_W, minHeight: UNIT_H, touchAction: readOnly ? "auto" : "none" }}
-                            className={`group/unit flex select-none flex-col justify-between rounded-xl border p-2 text-left shadow-xs ${
-                              readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
-                            } ${
-                              unitSelected
-                                ? "border-primary bg-card ring-2 ring-primary/35"
-                                : unitMaint
-                                  ? "border-[#F97316] bg-amber-500/10"
-                                  : "border-[#10B981]/60 bg-card"
+                {/* Spatial Bay / Seat Grid + Prominent + Add Unit Slot */}
+                <div className="grid flex-1 grid-cols-3 content-start gap-2 overflow-y-auto pr-0.5">
+                  {children.map((unit) => {
+                    const unitMaint = unit.operational_status === "maintenance" || isMaint
+                    const unitSelected = selectedId === unit.id
+                    const unitPrice = getEffectiveUnitPrice(unit, room, pricingRules)
+                    const session = branchId
+                      ? (occupancySessions[makeOccupancyKey(branchId, unit.id)] ?? null)
+                      : null
+                    const isOccupied = Boolean(session && session.status === "occupied" && !unitMaint)
+                    const remaining = isOccupied ? getRemainingMinutes(session, nowMs) : null
+                    const priceText =
+                      unitPrice.effectiveRate !== unitPrice.baseRate
+                        ? `${formatCompactPkr(unitPrice.effectiveRate)} (was ${formatCompactPkr(unitPrice.baseRate)})/hr`
+                        : `${formatCurrency(unit.hourly_rate)}/hr`
+
+                    return (
+                      <div
+                        key={unit.id}
+                        data-resource-card="true"
+                        title={`${unit.name} · ${unit.category ?? "Unit"} · ${priceText}${unitMaint ? " · Out of Service" : remaining ? ` · Occupied (${remaining.badgeLabel})` : " · Available"}`}
+                        onPointerDown={(e) => handlePointerDown(e, unit, "move")}
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerCancel}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          suppressClickRef.current = false
+                        }}
+                        style={{
+                          minWidth: BAY_MIN_W - 12,
+                          height: BAY_H + 8,
+                          touchAction: readOnly ? "auto" : "none",
+                        }}
+                        className={`group/unit relative flex select-none flex-col items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1 text-center shadow-2xs transition-colors ${
+                          readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+                        } ${
+                          unitSelected
+                            ? "border-[#a21c78] bg-[#a21c78]/10 ring-2 ring-[#a21c78]/35"
+                            : unitMaint
+                              ? "border-[#F97316]/70 bg-amber-500/10"
+                              : remaining?.isOverdue
+                                ? "border-destructive/70 bg-destructive/10"
+                                : isOccupied
+                                  ? "border-[#a21c78]/60 bg-[#a21c78]/[0.07]"
+                                  : "border-border bg-background hover:border-[#a21c78]/50 hover:bg-[#a21c78]/[0.04]"
+                        }`}
+                      >
+                        <span
+                          className={`absolute right-1.5 top-1.5 size-1.5 rounded-full ${
+                            unitMaint
+                              ? "bg-[#F97316]"
+                              : remaining?.isOverdue
+                                ? "bg-destructive"
+                                : isOccupied
+                                  ? "bg-[#a21c78]"
+                                  : "bg-[#10B981]"
+                          }`}
+                        />
+                        <span className="max-w-full truncate text-[11px] font-bold leading-tight text-foreground">
+                          {unit.name}
+                        </span>
+                        <span
+                          className={`text-[9px] font-semibold tabular-nums ${
+                            unitPrice.effectiveRate !== unitPrice.baseRate
+                              ? "text-[#a21c78] dark:text-[#F0ABDC]"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {formatCompactPkr(unitPrice.effectiveRate)}/hr
+                        </span>
+                        {remaining ? (
+                          <span
+                            className={`rounded-full px-1.5 text-[8px] font-bold leading-tight tabular-nums text-white ${
+                              remaining.isOverdue ? "bg-destructive" : "bg-[#a21c78]"
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-1">
-                              <span className="truncate text-[11px] font-semibold text-foreground">
-                                {unit.name}
-                              </span>
-                              <div className="flex shrink-0 items-center gap-1">
-                                {!readOnly && onDeleteResource ? (
-                                  <button
-                                    type="button"
-                                    aria-label={`Delete ${unit.name}`}
-                                    title="Delete Unit / Court"
-                                    onPointerDown={(e) => e.stopPropagation()}
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      onDeleteResource(unit)
-                                    }}
-                                    className="inline-flex size-4 items-center justify-center rounded text-muted-foreground/80 opacity-100 hover:bg-destructive/10 hover:text-destructive sm:opacity-0 sm:group-hover/unit:opacity-100"
-                                  >
-                                    <Trash2 className="size-3" />
-                                  </button>
-                                ) : null}
-                                <span
-                                  className={`size-1.5 rounded-full ${
-                                    unitMaint ? "bg-[#F97316]" : "bg-[#10B981]"
-                                  }`}
-                                />
-                              </div>
-                            </div>
-                            <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
-                              <span className="truncate">{unit.category ?? "Unit"}</span>
-                              <span className="shrink-0 font-semibold tabular-nums text-primary">
-                                {formatCurrency(unit.hourly_rate)}/hr
-                              </span>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
+                            {remaining.badgeLabel}
+                          </span>
+                        ) : null}
+                      </div>
+                    )
+                  })}
 
-                  {!readOnly ? (
-                    <div
-                      onPointerDown={(e) => handlePointerDown(e, room, "resize")}
-                      onPointerMove={handlePointerMove}
-                      onPointerUp={handlePointerUp}
-                      title="Resize Room"
-                      className="absolute bottom-1.5 right-1.5 size-3 cursor-nwse-resize rounded-sm border-b-2 border-r-2 border-primary/70"
-                    />
+                  {!readOnly && onCreateUnit ? (
+                    <button
+                      type="button"
+                      data-resource-card="true"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onCreateUnit(room.id, false)
+                      }}
+                      style={{ height: BAY_H + 8 }}
+                      className="flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 border-dashed border-[#a21c78]/35 bg-[#a21c78]/[0.03] px-1.5 py-1 text-[#a21c78] transition-colors hover:border-[#a21c78] hover:bg-[#a21c78]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78] dark:text-[#F0ABDC]"
+                    >
+                      <Plus className="size-4 stroke-[2.5]" />
+                      <span className="text-[10px] font-semibold leading-none">Add Unit</span>
+                    </button>
                   ) : null}
                 </div>
-              )
-            })}
 
-            {standaloneUnits.map((unit) => {
-              const pos = positions[unit.id]
-              if (!pos) return null
-              const isMaint = unit.operational_status === "maintenance"
-              const isSelected = selectedId === unit.id
-              return (
-                <div
-                  key={unit.id}
-                  data-resource-card="true"
-                  onPointerDown={(e) => handlePointerDown(e, unit, "move")}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  style={{
-                    left: Math.min(pos.x, Math.max(0, canvasWidth - pos.w)),
-                    top: pos.y,
-                    width: Math.min(pos.w, canvasWidth),
-                    height: pos.h,
-                    touchAction: readOnly ? "auto" : "none",
-                  }}
-                  className={`group absolute flex select-none flex-col justify-between rounded-xl border p-2.5 shadow-xs transition-shadow ${
-                    readOnly
-                      ? "cursor-pointer hover:ring-2 hover:ring-primary/40"
-                      : "cursor-grab active:cursor-grabbing active:shadow-md"
-                  } ${
-                    isSelected
-                      ? "border-primary bg-card ring-2 ring-primary/35"
-                      : isMaint
-                        ? "border-[#F97316] bg-amber-500/10 text-foreground"
-                        : "border-[#10B981]/60 bg-emerald-500/10 text-foreground"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-1">
-                    <span className="truncate text-xs font-semibold leading-tight">{unit.name}</span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!readOnly && onDeleteResource ? (
-                        <button
-                          type="button"
-                          aria-label={`Delete ${unit.name}`}
-                          title="Delete Unit / Court"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onDeleteResource(unit)
-                          }}
-                          className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-100 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      ) : null}
-                      <span
-                        className={`size-2 shrink-0 rounded-full ${
-                          isMaint ? "bg-[#F97316]" : "bg-[#10B981]"
-                        }`}
-                      />
-                    </div>
+                {!readOnly ? (
+                  <div
+                    onPointerDown={(e) => handlePointerDown(e, room, "resize")}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerCancel}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      suppressClickRef.current = false
+                    }}
+                    title="Resize Room"
+                    className="absolute bottom-1.5 right-1.5 size-3 cursor-nwse-resize rounded-sm border-b-2 border-r-2 border-[#a21c78]/70"
+                  />
+                ) : null}
+              </div>
+            )
+          })}
+
+          {standaloneUnits.map((unit) => {
+            const pos = positions[unit.id]
+            if (!pos) return null
+            const isMaint = unit.operational_status === "maintenance"
+            const isSelected = selectedId === unit.id
+            const unitPrice = getEffectiveUnitPrice(unit, null, pricingRules)
+            const session = branchId
+              ? (occupancySessions[makeOccupancyKey(branchId, unit.id)] ?? null)
+              : null
+            const isOccupied = Boolean(session && session.status === "occupied" && !isMaint)
+            const remaining = isOccupied ? getRemainingMinutes(session, nowMs) : null
+            return (
+              <div
+                key={unit.id}
+                data-resource-card="true"
+                onPointerDown={(e) => handlePointerDown(e, unit, "move")}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  suppressClickRef.current = false
+                }}
+                style={{
+                  left: pos.x,
+                  top: pos.y,
+                  width: pos.w,
+                  height: pos.h,
+                  touchAction: readOnly ? "auto" : "none",
+                }}
+                className={`group absolute flex select-none flex-col justify-between rounded-xl border-2 p-2.5 transition-[box-shadow,border-color,background-color] ${
+                  activeDragId === unit.id
+                    ? "z-30 shadow-xl ring-2 ring-[#a21c78]/50"
+                    : isSelected
+                      ? "z-20 shadow-md"
+                      : "z-10 shadow-sm"
+                } ${
+                  readOnly
+                    ? "cursor-pointer hover:ring-2 hover:ring-[#a21c78]/40"
+                    : "cursor-grab active:cursor-grabbing"
+                } ${
+                  isSelected
+                    ? "border-[#a21c78] bg-card ring-2 ring-[#a21c78]/35"
+                    : isMaint
+                      ? "border-[#F97316] bg-amber-500/10 text-foreground"
+                      : remaining?.isOverdue
+                        ? "border-destructive bg-destructive/10 text-foreground"
+                        : isOccupied
+                          ? "border-[#a21c78]/70 bg-[#a21c78]/[0.06] text-foreground"
+                          : "border-[#10B981]/60 bg-card text-foreground"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-1">
+                  <span className="truncate text-xs font-bold leading-tight">{unit.name}</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {!readOnly && onDeleteResource ? (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${unit.name}`}
+                        title="Delete Unit / Court"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onDeleteResource(unit)
+                        }}
+                        className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-100 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    ) : null}
+                    <span
+                      className={`size-2 shrink-0 rounded-full ${
+                        isMaint
+                          ? "bg-[#F97316]"
+                          : remaining?.isOverdue
+                            ? "bg-destructive"
+                            : isOccupied
+                              ? "bg-[#a21c78]"
+                              : "bg-[#10B981]"
+                      }`}
+                    />
                   </div>
-                  <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
-                    <span className="truncate">{unit.category ?? "Unit / Court"}</span>
-                    <span className="shrink-0 font-semibold tabular-nums text-primary">
-                      {formatCurrency(unit.hourly_rate)}/hr
+                </div>
+                <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                  {remaining ? (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold tabular-nums text-white ${
+                        remaining.isOverdue ? "bg-destructive" : "bg-[#a21c78]"
+                      }`}
+                    >
+                      {remaining.badgeLabel}
                     </span>
-                  </div>
-                  {!readOnly ? (
-                    <div
-                      onPointerDown={(e) => handlePointerDown(e, unit, "resize")}
-                      onPointerMove={handlePointerMove}
-                      onPointerUp={handlePointerUp}
-                      title="Resize"
-                      className="absolute bottom-1 right-1 size-3 cursor-nwse-resize rounded-sm border-b-2 border-r-2 border-primary/70"
-                    />
-                  ) : null}
+                  ) : (
+                    <span className="truncate">{unit.category ?? "Unit / Court"}</span>
+                  )}
+                  <span
+                    className={`shrink-0 font-semibold tabular-nums ${
+                      unitPrice.effectiveRate !== unitPrice.baseRate
+                        ? "text-[#a21c78] dark:text-[#F0ABDC]"
+                        : "text-foreground"
+                    }`}
+                  >
+                    {formatCompactPkr(unitPrice.effectiveRate)}/hr
+                  </span>
                 </div>
-              )
-            })}
-          </div>
+                {!readOnly ? (
+                  <div
+                    onPointerDown={(e) => handlePointerDown(e, unit, "resize")}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerCancel}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      suppressClickRef.current = false
+                    }}
+                    title="Resize"
+                    className="absolute bottom-1 right-1 size-3 cursor-nwse-resize rounded-sm border-b-2 border-r-2 border-[#a21c78]/70"
+                  />
+                ) : null}
+              </div>
+            )
+          })}
+
         </div>
+      </div>
     </div>
   )
 }

@@ -1,9 +1,24 @@
 "use client"
 
 import Link from "next/link"
-import { CopyPlus, ExternalLink, PackagePlus, Pencil, Plus, Tag, Trash2, Wrench, X } from "lucide-react"
+import { useState } from "react"
+import {
+  Clock,
+  CopyPlus,
+  ExternalLink,
+  PackagePlus,
+  Pencil,
+  Play,
+  Plus,
+  RotateCcw,
+  Tag,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   Select,
@@ -14,6 +29,12 @@ import {
 } from "@/components/ui/select"
 import type { Json, ResourceRow } from "@/lib/database.types"
 import {
+  formatEndsAtLabel,
+  getRemainingMinutes,
+  type OccupancySession,
+  type WalkInDuration,
+} from "@/lib/partner-occupancy"
+import {
   formatCompactPkr,
   getEffectiveUnitPrice,
   getExtrasForResource,
@@ -22,7 +43,7 @@ import {
   type PricingRuleRecord,
 } from "@/lib/partner-pricing"
 import type { VenueExtraWithResources } from "@/lib/queries/partner"
-import { formatCurrency } from "@/lib/utils"
+import { cn, formatCurrency } from "@/lib/utils"
 
 export type RoomBookingMode = "open_lobby" | "hybrid" | "bundle_only"
 
@@ -52,14 +73,22 @@ export function readResourceMeta(resource: ResourceRow): { capacity?: number; no
   }
 }
 
+const WALK_IN_DURATIONS: readonly WalkInDuration[] = [30, 60, 90, 120]
+
 export interface ResourceInspectorDrawerProps {
-  selectedResource: ResourceRow
+  open?: boolean
+  selectedResource: ResourceRow | null
   resources: ResourceRow[]
   rooms: ResourceRow[]
   childrenByRoom: Map<string, ResourceRow[]>
   effectiveParentId: string | null
   pricingRules?: PricingRuleRecord[]
   extras?: VenueExtraWithResources[]
+  occupancySession?: OccupancySession | null
+  nowMs?: number
+  onStartWalkIn?: (unit: ResourceRow, durationMinutes: WalkInDuration, playerLabel?: string) => void
+  onExtendWalkIn?: (unit: ResourceRow, extraMinutes: number) => void
+  onReleaseUnit?: (unit: ResourceRow) => void
   onClose: () => void
   onSelectResourceId: (id: string) => void
   onAssignParent?: (unitId: string, nextRoomId: string | null) => void
@@ -71,12 +100,18 @@ export interface ResourceInspectorDrawerProps {
 }
 
 export function ResourceInspectorDrawer({
+  open = true,
   selectedResource,
   rooms,
   childrenByRoom,
   effectiveParentId,
   pricingRules = [],
   extras = [],
+  occupancySession = null,
+  nowMs,
+  onStartWalkIn,
+  onExtendWalkIn,
+  onReleaseUnit,
   onClose,
   onSelectResourceId,
   onAssignParent,
@@ -86,28 +121,58 @@ export function ResourceInspectorDrawer({
   onDeleteResource,
   onChangeRoomMode,
 }: ResourceInspectorDrawerProps) {
-  const parentId = effectiveParentId ?? selectedResource.parent_id
-  const parentRoom = parentId ? (rooms.find((r) => r.id === parentId) ?? null) : null
-  const meta = readResourceMeta(selectedResource)
+  const [walkInDuration, setWalkInDuration] = useState<WalkInDuration>(60)
+  const [guestNote, setGuestNote] = useState("")
 
-  const roomRules = selectedResource.is_zone
-    ? getRoomActiveRules(selectedResource, pricingRules)
+  const parentId = selectedResource ? (effectiveParentId ?? selectedResource.parent_id) : null
+  const parentRoom = parentId ? (rooms.find((r) => r.id === parentId) ?? null) : null
+  const meta = selectedResource ? readResourceMeta(selectedResource) : {}
+  const isOccupied = Boolean(occupancySession && occupancySession.status === "occupied")
+  const remaining = isOccupied ? getRemainingMinutes(occupancySession, nowMs) : null
+
+  const roomRules =
+    selectedResource && selectedResource.is_zone
+      ? getRoomActiveRules(selectedResource, pricingRules)
+      : []
+  const unitPrice =
+    selectedResource && !selectedResource.is_zone
+      ? getEffectiveUnitPrice(selectedResource, parentRoom, pricingRules)
+      : null
+  const availableExtras = selectedResource
+    ? getExtrasForResource(
+        selectedResource,
+        selectedResource.is_zone ? null : parentRoom,
+        extras,
+      )
     : []
-  const unitPrice = !selectedResource.is_zone
-    ? getEffectiveUnitPrice(selectedResource, parentRoom, pricingRules)
-    : null
-  const availableExtras = getExtrasForResource(
-    selectedResource,
-    selectedResource.is_zone ? null : parentRoom,
-    extras,
-  )
 
   return (
-    <aside
-      data-inspector-drawer="true"
-      className="rounded-2xl border border-border bg-card p-4 text-foreground shadow-xs lg:sticky lg:top-4 lg:self-start"
-    >
-      <div className="flex items-start justify-between gap-2 border-b border-border/70 pb-3">
+    <>
+      <div
+        aria-hidden="true"
+        onClick={open ? onClose : undefined}
+        className={cn(
+          "fixed bottom-0 left-0 right-0 top-16 z-30 bg-black/10 transition-opacity duration-200 motion-reduce:transition-none lg:left-14",
+          open ? "pointer-events-auto opacity-100 ease-out" : "pointer-events-none opacity-0 ease-in",
+        )}
+      />
+
+      <aside
+        data-inspector-drawer="true"
+        aria-hidden={!open}
+        aria-label={
+          selectedResource?.is_zone ? "Room Inspector" : "Unit / Court Inspector"
+        }
+        className={cn(
+          "fixed bottom-0 right-0 top-16 z-40 flex w-[340px] max-w-[90vw] flex-col overflow-y-auto border-l border-border bg-card p-5 text-foreground shadow-2xl will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          open
+            ? "pointer-events-auto translate-x-0"
+            : "pointer-events-none translate-x-full",
+        )}
+      >
+        {selectedResource ? (
+          <div>
+            <div className="flex items-start justify-between gap-2 border-b border-border/70 pb-3">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             {selectedResource.is_zone ? "Room Inspector" : "Unit / Court Inspector"}
@@ -364,6 +429,131 @@ export function ResourceInspectorDrawer({
         </div>
       ) : (
         <div className="mt-4 space-y-3 text-xs">
+          {/* Quick Walk-In / Active Occupancy Controls */}
+          {onStartWalkIn && selectedResource.operational_status !== "maintenance" ? (
+            isOccupied && occupancySession && remaining ? (
+              <div
+                className={cn(
+                  "space-y-3 rounded-xl border p-3",
+                  remaining.isOverdue
+                    ? "border-destructive/50 bg-destructive/10"
+                    : "border-[#a21c78]/35 bg-[#a21c78]/[0.06]",
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Occupied · {occupancySession.source === "walk_in" ? "Walk-In" : "Reserved"}
+                    </p>
+                    <p className="mt-0.5 truncate text-sm font-bold text-foreground">
+                      {occupancySession.playerLabel || "Walk-in"}
+                    </p>
+                  </div>
+                  <Badge
+                    className={cn(
+                      "shrink-0 text-[10px] font-semibold tabular-nums text-white",
+                      remaining.isOverdue
+                        ? "bg-destructive hover:bg-destructive"
+                        : "bg-[#a21c78] hover:bg-[#a21c78]",
+                    )}
+                  >
+                    {remaining.badgeLabel}
+                  </Badge>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <Clock className="size-3.5 text-[#a21c78]" />
+                  <span>
+                    Ends at{" "}
+                    <strong className="tabular-nums text-foreground">
+                      {formatEndsAtLabel(occupancySession.endsAt)}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {onExtendWalkIn ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onExtendWalkIn(selectedResource, 30)}
+                      className="h-8 border-border bg-card text-xs font-semibold hover:border-[#a21c78] hover:text-[#a21c78]"
+                    >
+                      <Plus className="size-3.5" />
+                      +30m
+                    </Button>
+                  ) : null}
+                  {onReleaseUnit ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => onReleaseUnit(selectedResource)}
+                      className="h-8 bg-foreground text-xs font-semibold text-background hover:bg-foreground/90"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      Free Up
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-xl border border-border bg-muted/25 p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-foreground">
+                    Quick Walk-In
+                  </p>
+                  <Badge className="bg-emerald-500/15 text-[10px] font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400">
+                    Available
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {WALK_IN_DURATIONS.map((mins) => {
+                    const active = walkInDuration === mins
+                    return (
+                      <button
+                        key={mins}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setWalkInDuration(mins)}
+                        className={cn(
+                          "h-8 rounded-full border text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]",
+                          active
+                            ? "border-[#a21c78] bg-[#a21c78] text-white"
+                            : "border-border bg-card text-foreground hover:border-[#a21c78]/50 hover:text-[#a21c78]",
+                        )}
+                      >
+                        {mins}m
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <Input
+                  value={guestNote}
+                  onChange={(e) => setGuestNote(e.target.value)}
+                  placeholder="Walk-in"
+                  aria-label="Guest note"
+                  className="h-8 bg-card text-xs"
+                />
+
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    onStartWalkIn(selectedResource, walkInDuration, guestNote.trim() || "Walk-in")
+                    setGuestNote("")
+                  }}
+                  className="h-8 w-full bg-[#a21c78] text-xs font-semibold text-white hover:bg-[#a21c78]/90"
+                >
+                  <Play className="size-3.5" />
+                  Mark Occupied
+                </Button>
+              </div>
+            )
+          ) : null}
+
           <div className="flex items-center justify-between">
             <span className="text-muted-foreground">Status</span>
             <Badge
@@ -548,6 +738,9 @@ export function ResourceInspectorDrawer({
           </div>
         </div>
       )}
-    </aside>
+          </div>
+        ) : null}
+      </aside>
+    </>
   )
 }

@@ -17,10 +17,12 @@ import {
   buildLocalBranchRecord,
   deriveBrandNameFromVenues,
   isLocalBranchId,
+  readBranchAreaLabels,
   readBrandProfile,
   readLocalBranches,
   readStaffAssignments,
   toVenueWithResources,
+  writeBranchAreaLabels,
   writeBrandProfile,
   writeLocalBranches,
   writeStaffAssignments,
@@ -45,6 +47,9 @@ type VenuePermissionsContextValue = {
   allBranches: VenueWithResources[]
   branchesById: Record<string, BranchSummary>
   branchOrder: string[]
+  isMultiBranch: boolean
+  areaLabels: Record<string, string>
+  setBranchAreaLabel: (venueId: string, areaLabel: string) => void
   brandProfile: BrandProfile
   updateBrandProfile: (patch: Partial<Omit<BrandProfile, "updatedAt">>) => BrandProfile
   activeVenue: VenueWithResources | null
@@ -66,6 +71,7 @@ type VenuePermissionsContextValue = {
     venueId: string,
     patch: Partial<Omit<LocalBranchRecord, "id" | "owner_id" | "created_at">>,
   ) => void
+  removeLocalBranch: (venueId: string) => void
   staffAssignments: Record<string, StaffBranchAssignment>
   saveStaffAssignment: (assignment: StaffBranchAssignment) => void
   removeStaffAssignment: (memberId: string) => void
@@ -93,6 +99,9 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
   const [localBranches, setLocalBranches] = useState<LocalBranchRecord[]>(() =>
     readLocalBranches(ownerId),
   )
+  const [areaLabels, setAreaLabels] = useState<Record<string, string>>(() =>
+    readBranchAreaLabels(ownerId),
+  )
   const [staffAssignments, setStaffAssignments] = useState<
     Record<string, StaffBranchAssignment>
   >(() => readStaffAssignments(ownerId))
@@ -108,6 +117,7 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
   if (ownerId !== syncedOwnerId) {
     setSyncedOwnerId(ownerId)
     setLocalBranches(readLocalBranches(ownerId))
+    setAreaLabels(readBranchAreaLabels(ownerId))
     setStaffAssignments(readStaffAssignments(ownerId))
     setStoredBrand(readBrandProfile(ownerId, user?.email ?? undefined, user?.email ?? undefined))
     setSelectedBranchIdState(readActiveBranchId(ownerId))
@@ -160,8 +170,8 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
   }, [isAccountOwner, activeStaffScope, allBranches])
 
   const { byId: branchesById, order: branchOrder } = useMemo(
-    () => buildBranchSummaryMap(venues),
-    [venues],
+    () => buildBranchSummaryMap(venues, areaLabels),
+    [venues, areaLabels],
   )
 
   const brandProfile = useMemo<BrandProfile>(() => {
@@ -203,11 +213,14 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
     [brandProfile, ownerId],
   )
 
+  const isMultiBranch = venues.length > 1
+
   const canUseCombined =
-    venues.length > 1 && (isAccountOwner || activeStaffScope.accessScope !== "single")
+    isMultiBranch && (isAccountOwner || activeStaffScope.accessScope !== "single")
 
   const resolvedSelectedBranchId = useMemo(() => {
     if (venues.length === 0) return ""
+    if (!isMultiBranch) return venues[0].id
     if (selectedBranchId === ALL_BRANCHES_ID && canUseCombined) {
       return ALL_BRANCHES_ID
     }
@@ -215,7 +228,7 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
       return selectedBranchId
     }
     return venues[0].id
-  }, [venues, selectedBranchId, canUseCombined])
+  }, [venues, isMultiBranch, selectedBranchId, canUseCombined])
 
   const isCombinedView = resolvedSelectedBranchId === ALL_BRANCHES_ID
 
@@ -322,6 +335,35 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
     return isOwnerFallback ? buildOwnerPermissions() : buildEmptyPermissions()
   }, [activeVenue, permsQuery.data, isOwnerFallback])
 
+  const setBranchAreaLabel = useCallback(
+    (venueId: string, rawLabel: string) => {
+      if (!ownerId || !venueId) return
+      const trimmed = rawLabel.trim()
+      setAreaLabels((prev) => {
+        const next = { ...prev }
+        if (trimmed) {
+          next[venueId] = trimmed
+        } else {
+          delete next[venueId]
+        }
+        writeBranchAreaLabels(ownerId, next)
+        return next
+      })
+      if (isLocalBranchId(venueId)) {
+        setLocalBranches((prev) => {
+          const next = prev.map((b) =>
+            b.id === venueId
+              ? { ...b, area_label: trimmed || null, updated_at: new Date().toISOString() }
+              : b,
+          )
+          writeLocalBranches(ownerId, next)
+          return next
+        })
+      }
+    },
+    [ownerId],
+  )
+
   const createBranch = useCallback(
     (input: CreateBranchInput): VenueWithResources => {
       if (!ownerId) {
@@ -339,6 +381,13 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
       const next = [...localBranches, record]
       setLocalBranches(next)
       writeLocalBranches(ownerId, next)
+      if (record.area_label) {
+        setAreaLabels((prev) => {
+          const nextLabels = { ...prev, [record.id]: record.area_label as string }
+          writeBranchAreaLabels(ownerId, nextLabels)
+          return nextLabels
+        })
+      }
       setSelectedBranchIdState(record.id)
       try {
         window.localStorage.setItem(`${ACTIVE_BRANCH_KEY}${ownerId}`, record.id)
@@ -367,6 +416,41 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
       })
     },
     [ownerId],
+  )
+
+  const removeLocalBranch = useCallback(
+    (venueId: string) => {
+      if (!ownerId || !isLocalBranchId(venueId)) return
+      setLocalBranches((prev) => {
+        const next = prev.filter((branch) => branch.id !== venueId)
+        writeLocalBranches(ownerId, next)
+        return next
+      })
+      setAreaLabels((prev) => {
+        if (!(venueId in prev)) return prev
+        const next = { ...prev }
+        delete next[venueId]
+        writeBranchAreaLabels(ownerId, next)
+        return next
+      })
+      setSelectedBranchIdState((prev) => {
+        if (prev !== venueId) return prev
+        const fallback = allBranches.find((b) => b.id !== venueId)?.id ?? ""
+        if (typeof window !== "undefined") {
+          try {
+            if (fallback) {
+              window.localStorage.setItem(`${ACTIVE_BRANCH_KEY}${ownerId}`, fallback)
+            } else {
+              window.localStorage.removeItem(`${ACTIVE_BRANCH_KEY}${ownerId}`)
+            }
+          } catch {
+            // Ignore storage errors.
+          }
+        }
+        return fallback
+      })
+    },
+    [ownerId, allBranches],
   )
 
   const saveStaffAssignment = useCallback(
@@ -400,6 +484,9 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
       allBranches,
       branchesById,
       branchOrder,
+      isMultiBranch,
+      areaLabels,
+      setBranchAreaLabel,
       brandProfile,
       updateBrandProfile,
       activeVenue,
@@ -421,6 +508,7 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
       isLocalBranch: isLocalBranchId,
       createBranch,
       updateLocalBranch,
+      removeLocalBranch,
       staffAssignments,
       saveStaffAssignment,
       removeStaffAssignment,
@@ -431,6 +519,9 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
       allBranches,
       branchesById,
       branchOrder,
+      isMultiBranch,
+      areaLabels,
+      setBranchAreaLabel,
       brandProfile,
       updateBrandProfile,
       activeVenue,
@@ -449,6 +540,7 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
       permissions,
       createBranch,
       updateLocalBranch,
+      removeLocalBranch,
       staffAssignments,
       saveStaffAssignment,
       removeStaffAssignment,

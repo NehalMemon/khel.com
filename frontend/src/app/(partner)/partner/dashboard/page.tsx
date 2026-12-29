@@ -18,10 +18,16 @@ import {
 } from "recharts"
 import {
   Activity,
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  Check,
+  Circle,
   Clock,
   DollarSign,
   ShieldAlert,
   TrendingUp,
+  X,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -48,6 +54,11 @@ import { ErrorAlert } from "@/components/app/error-alert"
 import { BranchSelector } from "@/components/partner/branch-selector"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { useVenueAnalytics } from "@/hooks/use-partner-data"
+import {
+  getRemainingMinutes,
+  makeOccupancyKey,
+  useOccupancyStore,
+} from "@/lib/partner-occupancy"
 import { formatCurrency } from "@/lib/utils"
 
 type PresetRange = "today" | "7d" | "30d" | "90d" | "custom"
@@ -96,13 +107,18 @@ function getPresetBounds(preset: Exclude<PresetRange, "custom">): { from: Date; 
 export default function PartnerDashboardOverviewPage() {
   const {
     venues,
+    branchesById,
     activeVenue,
     isCombinedView,
+    isMultiBranch,
     isLocalBranch,
     setSelectedBranchId,
     can,
   } = useVenuePermissions()
   const isHydrated = useIsHydrated()
+  const occupancy = useOccupancyStore()
+  const [promptDismissedMap, setPromptDismissedMap] = useState<Record<string, boolean>>({})
+  const [checklistDismissedMap, setChecklistDismissedMap] = useState<Record<string, boolean>>({})
   const [preset, setPreset] = useState<PresetRange>("30d")
   const [customRange, setCustomRange] = useState<DateRange | undefined>(() => {
     const { from, to } = getPresetBounds("30d")
@@ -169,6 +185,81 @@ export default function PartnerDashboardOverviewPage() {
       ? `${String(peakHour.hour).padStart(2, "0")}:00 – ${String((peakHour.hour + 1) % 24).padStart(2, "0")}:00`
       : "No bookings yet"
 
+  const scopedOccupancyVenues = isCombinedView ? venues : [activeVenue]
+  const liveOccupancyStats = scopedOccupancyVenues.reduce(
+    (acc, venue) => {
+      for (const res of venue.resources ?? []) {
+        if (res.is_zone || res.operational_status === "maintenance") continue
+        acc.totalOperational += 1
+        const session = occupancy.sessions[makeOccupancyKey(venue.id, res.id)]
+        if (session && session.status === "occupied") {
+          acc.occupied += 1
+          const rem = getRemainingMinutes(session, occupancy.nowMs)
+          if (rem.isOverdue || rem.minutesLeft <= 10) {
+            acc.endingSoon += 1
+          }
+        }
+      }
+      return acc
+    },
+    { totalOperational: 0, occupied: 0, endingSoon: 0 },
+  )
+
+  const liveOccupancyBanner = (
+    <Card className="border-border bg-card text-foreground">
+      <CardContent className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 items-center justify-center rounded-xl bg-[#a21c78]/10 text-[#a21c78]">
+              <Activity className="size-4" />
+            </span>
+            <div>
+              <p className="text-[11px] font-medium text-muted-foreground">Occupied Units</p>
+              <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
+                {liveOccupancyStats.occupied} / {liveOccupancyStats.totalOperational}
+              </p>
+            </div>
+          </div>
+
+          <div className="h-8 w-px bg-border hidden sm:block" />
+
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`flex size-9 items-center justify-center rounded-xl ${
+                liveOccupancyStats.endingSoon > 0
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : "bg-muted text-muted-foreground"
+              }`}
+            >
+              <AlertTriangle className="size-4" />
+            </span>
+            <div>
+              <p className="text-[11px] font-medium text-muted-foreground">Ending Soon</p>
+              <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
+                {liveOccupancyStats.endingSoon}
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                  &le;10m or overdue
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <Button
+          asChild
+          size="sm"
+          variant="outline"
+          className="w-fit border-border bg-background hover:border-[#a21c78] hover:text-[#a21c78]"
+        >
+          <Link href="/partner/dashboard/bookings#active-walk-ins">
+            Active Walk-Ins
+            <ArrowRight className="size-3.5" />
+          </Link>
+        </Button>
+      </CardContent>
+    </Card>
+  )
+
   if (isCombinedView) {
     const totalRooms = venues.reduce(
       (sum, v) => sum + (v.resources ?? []).filter((r) => r.is_zone).length,
@@ -206,6 +297,8 @@ export default function PartnerDashboardOverviewPage() {
             />
           </div>
         </div>
+
+        {liveOccupancyBanner}
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Card>
@@ -274,11 +367,24 @@ export default function PartnerDashboardOverviewPage() {
               </TableHeader>
               <TableBody>
                 {venues.map((v) => {
+                  const summary = branchesById[v.id]
                   const rooms = (v.resources ?? []).filter((r) => r.is_zone).length
                   const units = (v.resources ?? []).filter((r) => !r.is_zone).length
                   return (
                     <TableRow key={v.id}>
-                      <TableCell className="font-semibold">{v.name}</TableCell>
+                      <TableCell className="font-semibold">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{v.name}</span>
+                          {summary?.areaLabel ? (
+                            <Badge
+                              variant="outline"
+                              className="border-[#a21c78]/30 bg-[#a21c78]/[0.06] text-[10px] font-medium text-[#a21c78] dark:text-[#F0ABDC]"
+                            >
+                              {summary.areaLabel}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </TableCell>
                       <TableCell>
                         <Badge
                           className={
@@ -312,13 +418,103 @@ export default function PartnerDashboardOverviewPage() {
     )
   }
 
+  const activeSummary = branchesById[activeVenue.id]
+  const venueKey = activeVenue.id
+  const promptStorageKey = `khel:setup-multi-prompt-dismissed:${venueKey}`
+  const checklistStorageKey = `khel:setup-checklist-dismissed:${venueKey}`
+  const isPromptDismissed =
+    promptDismissedMap[venueKey] ??
+    (isHydrated && typeof window !== "undefined"
+      ? window.localStorage.getItem(promptStorageKey) === "1"
+      : false)
+  const isChecklistDismissed =
+    checklistDismissedMap[venueKey] ??
+    (isHydrated && typeof window !== "undefined"
+      ? window.localStorage.getItem(checklistStorageKey) === "1"
+      : false)
+
+  function dismissMultiPrompt() {
+    setPromptDismissedMap((prev) => ({ ...prev, [venueKey]: true }))
+    try {
+      window.localStorage.setItem(promptStorageKey, "1")
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  function dismissChecklist() {
+    setChecklistDismissedMap((prev) => ({ ...prev, [venueKey]: true }))
+    try {
+      window.localStorage.setItem(checklistStorageKey, "1")
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  const typedActiveVenue = activeVenue as typeof activeVenue & { banner_url?: string | null }
+  const hasPhotoOrBanner =
+    Boolean(typedActiveVenue.banner_url) ||
+    Boolean(
+      activeVenue.amenities &&
+        typeof activeVenue.amenities === "object" &&
+        !Array.isArray(activeVenue.amenities) &&
+        Array.isArray((activeVenue.amenities as Record<string, unknown>).images) &&
+        ((activeVenue.amenities as Record<string, unknown>).images as unknown[]).length > 0,
+    )
+  const hasHoursConfigured = Boolean(
+    activeVenue.operating_hours &&
+      typeof activeVenue.operating_hours === "object" &&
+      !Array.isArray(activeVenue.operating_hours) &&
+      Object.values(activeVenue.operating_hours as Record<string, unknown>).some(Boolean),
+  )
+  const hasRoomAndUnits =
+    (activeVenue.resources ?? []).some((r) => r.is_zone) &&
+    (activeVenue.resources ?? []).some((r) => !r.is_zone)
+  const checklistItems = [
+    {
+      id: "photo",
+      label: "Add a photo / banner",
+      hint: "Upload a cover banner or gallery photo",
+      href: "/partner/dashboard/venues",
+      done: hasPhotoOrBanner,
+    },
+    {
+      id: "hours",
+      label: "Confirm your hours",
+      hint: "Pre-filled — review or tweak your schedule",
+      href: "/partner/dashboard/venues?tab=hours",
+      done: hasHoursConfigured,
+    },
+    {
+      id: "layout",
+      label: "Add your first room & units",
+      hint: "Set up rooms, bays, or courts for booking",
+      href: "/partner/dashboard/venues?tab=layout",
+      done: hasRoomAndUnits,
+    },
+  ]
+  const completedChecklistCount = checklistItems.filter((item) => item.done).length
+  const showMultiPrompt = !isMultiBranch && !isPromptDismissed
+  const showChecklist = !isChecklistDismissed
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div className="min-w-0">
-          <h1 className="truncate text-2xl font-bold tracking-tight">{activeVenue.name}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="truncate text-2xl font-bold tracking-tight">{activeVenue.name}</h1>
+            {isMultiBranch && activeSummary?.areaLabel ? (
+              <Badge
+                variant="outline"
+                className="border-[#a21c78]/30 bg-[#a21c78]/[0.06] text-xs font-medium text-[#a21c78] dark:text-[#F0ABDC]"
+              >
+                {activeSummary.areaLabel}
+              </Badge>
+            ) : null}
+          </div>
           <p className="text-sm text-muted-foreground">
-            Branch analytics · <span className="tabular-nums">{rangeLabel}</span>
+            {isMultiBranch ? "Branch analytics" : "Venue analytics"} ·{" "}
+            <span className="tabular-nums">{rangeLabel}</span>
           </p>
         </div>
 
@@ -356,27 +552,145 @@ export default function PartnerDashboardOverviewPage() {
         </div>
       </div>
 
-      <Card className="border-border bg-card text-foreground">
-        <CardContent className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-foreground">Venue Setup</p>
-            <p className="text-xs text-muted-foreground">
-              Configure venue details, weekly timings, and rooms/courts in their dedicated tabs.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild size="sm" variant="outline" className="border-border bg-card">
-              <Link href="/partner/dashboard/venues">Venues</Link>
-            </Button>
-            <Button asChild size="sm" variant="outline" className="border-border bg-card">
-              <Link href="/partner/dashboard/hours">Operating Timings</Link>
-            </Button>
-            <Button asChild size="sm" className="bg-primary text-primary-foreground hover:bg-primary/90">
-              <Link href="/partner/dashboard/resources">Venue Layout</Link>
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      {liveOccupancyBanner}
+
+      {showChecklist || showMultiPrompt ? (
+        <div
+          className={
+            showChecklist && showMultiPrompt
+              ? "grid grid-cols-1 gap-4 lg:grid-cols-12"
+              : "grid grid-cols-1 gap-4"
+          }
+        >
+          {showChecklist ? (
+            <Card
+              className={
+                showMultiPrompt
+                  ? "flex flex-col border-border bg-card text-foreground lg:col-span-7"
+                  : "flex max-w-3xl flex-col border-border bg-card text-foreground"
+              }
+            >
+              <CardHeader className="flex flex-row items-start justify-between gap-3 border-b border-border/70 pb-3.5">
+                <div className="min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle className="text-sm font-semibold">Quick-Start Checklist</CardTitle>
+                    <Badge
+                      variant="outline"
+                      className="border-border bg-background text-[11px] font-medium tabular-nums text-muted-foreground"
+                    >
+                      {completedChecklistCount} of 3 completed
+                    </Badge>
+                  </div>
+                  <div className="h-1.5 w-full max-w-[200px] overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={
+                        completedChecklistCount === 3
+                          ? "h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          : "h-full rounded-full bg-[#a21c78] transition-all duration-300"
+                      }
+                      style={{ width: `${Math.round((completedChecklistCount / 3) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={dismissChecklist}
+                  className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  {completedChecklistCount === 3 ? "Done · Dismiss" : "Dismiss"}
+                </Button>
+              </CardHeader>
+              <CardContent className="divide-y divide-border p-0">
+                {checklistItems.map((item) => (
+                  <Link
+                    key={item.id}
+                    href={item.href}
+                    className="group flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-muted/40"
+                  >
+                    {item.done ? (
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
+                        <Check className="size-3 stroke-[3]" />
+                      </span>
+                    ) : (
+                      <Circle className="size-5 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-[#a21c78]" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={
+                          item.done
+                            ? "block text-sm font-medium text-muted-foreground transition-colors group-hover:text-foreground"
+                            : "block text-sm font-semibold text-foreground transition-colors group-hover:text-[#a21c78]"
+                        }
+                      >
+                        {item.label}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {item.hint}
+                      </span>
+                    </span>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground/50 transition-all group-hover:translate-x-0.5 group-hover:text-[#a21c78]" />
+                  </Link>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {showMultiPrompt ? (
+            <Card
+              className={
+                showChecklist
+                  ? "flex flex-col border-[#a21c78]/25 bg-[#a21c78]/[0.04] text-foreground dark:bg-[#a21c78]/[0.09] lg:col-span-5"
+                  : "flex max-w-md flex-col border-[#a21c78]/25 bg-[#a21c78]/[0.04] text-foreground dark:bg-[#a21c78]/[0.09]"
+              }
+            >
+              <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#a21c78]/12 text-[#a21c78] dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
+                        <Building2 className="size-4" />
+                      </span>
+                      <p className="text-sm font-semibold leading-snug text-foreground">
+                        Do you operate multiple branches?
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Dismiss multi-branch prompt"
+                      onClick={dismissMultiPrompt}
+                      className="shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    You can create new branches anytime later from{" "}
+                    <strong className="font-medium text-foreground">
+                      Settings &rarr; Locations &rarr; New Branch
+                    </strong>
+                    .
+                  </p>
+                </div>
+
+                <Button
+                  asChild
+                  size="sm"
+                  className="w-full bg-[#a21c78] text-white hover:bg-[#a21c78]/90 sm:w-fit"
+                >
+                  <Link href="/partner/dashboard/venues?create=1">
+                    Yes, add another branch
+                    <ArrowRight className="size-3.5" />
+                  </Link>
+                </Button>
+              </CardContent>
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
 
       {analyticsQuery.isError ? (
         <ErrorAlert

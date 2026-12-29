@@ -1,10 +1,10 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { useRouter } from "next/navigation"
 import { Building2, Check, ChevronDown, Layers, Plus, Search } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useNewLocationModal } from "@/components/partner/new-location-modal"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { ALL_BRANCHES_ID } from "@/lib/partner-branches"
 import { cn } from "@/lib/utils"
@@ -22,9 +22,9 @@ export function BranchSelector({
   className,
   onBeforeChange,
 }: BranchSelectorProps) {
-  const router = useRouter()
   const { venues, branchesById, selectedBranchId, setSelectedBranchId, canUseCombined, isOwner } =
     useVenuePermissions()
+  const { openNewLocationModal } = useNewLocationModal()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
 
@@ -49,7 +49,7 @@ export function BranchSelector({
     )
   }, [venues, query])
 
-  if (venues.length === 0) return null
+  if (venues.length <= 1) return null
 
   function handleSelect(nextId: string) {
     onBeforeChange?.(nextId)
@@ -97,7 +97,12 @@ export function BranchSelector({
                     selectedSummary?.status === "published" ? "bg-emerald-500" : "bg-amber-500",
                   )}
                 />
-                <span className="truncate">{selectedSummary?.name ?? "Select branch"}</span>
+                <span className="truncate">
+                  {selectedSummary?.name ?? "Select branch"}
+                  {selectedSummary?.areaLabel ? (
+                    <span className="ml-1 text-muted-foreground">· {selectedSummary.areaLabel}</span>
+                  ) : null}
+                </span>
               </>
             )}
           </span>
@@ -193,6 +198,11 @@ export function BranchSelector({
                     <span className="min-w-0">
                       <span className="block truncate font-medium text-foreground">
                         {branch.name}
+                        {summary?.areaLabel ? (
+                          <span className="ml-1 text-[11px] font-normal text-[#a21c78] dark:text-[#F0ABDC]">
+                            · {summary.areaLabel}
+                          </span>
+                        ) : null}
                       </span>
                       <span className="block truncate text-[10px] capitalize text-muted-foreground">
                         {branch.status} · {summary?.roomCount ?? 0} rooms · {summary?.unitCount ?? 0} units
@@ -215,7 +225,7 @@ export function BranchSelector({
               onClick={() => {
                 setOpen(false)
                 setQuery("")
-                router.push("/partner/dashboard/venues?create=1")
+                openNewLocationModal()
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-semibold text-[#a21c78] transition-colors hover:bg-[#a21c78]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78] dark:text-[#F0ABDC]"
             >

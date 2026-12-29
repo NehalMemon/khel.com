@@ -1,10 +1,33 @@
 "use client"
 
-import { useState } from "react"
-import { CalendarCheck2, CircleDollarSign, Search, UserX } from "lucide-react"
+import { useMemo, useState } from "react"
+import {
+  AlertTriangle,
+  CalendarCheck2,
+  Check,
+  ChevronDown,
+  CircleDollarSign,
+  Clock,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  UserX,
+} from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Table,
   TableBody,
@@ -25,20 +48,373 @@ import {
   usePartnerBookings,
 } from "@/hooks/use-partner-data"
 import { normalizeError, type AppError } from "@/lib/errors"
-import { formatCurrency, formatDateTime } from "@/lib/utils"
+import {
+  formatEndsAtLabel,
+  getRemainingMinutes,
+  makeOccupancyKey,
+  useOccupancyStore,
+  type WalkInDuration,
+} from "@/lib/partner-occupancy"
+import type { ResourceRow } from "@/lib/database.types"
+import { cn, formatCurrency, formatDateTime } from "@/lib/utils"
+
+const WALK_IN_DURATIONS: readonly WalkInDuration[] = [30, 60, 90, 120]
+const STANDALONE_ROOM_KEY = "__standalone__"
+const ENTIRE_ROOM_VALUE = "__entire_room__"
+
+type SimpleOption = { value: string; label: string; subtitle?: string }
+
+function ModalDropdown({
+  id,
+  value,
+  placeholder,
+  options,
+  disabled = false,
+  onChange,
+}: {
+  id: string
+  value: string
+  placeholder: string
+  options: SimpleOption[]
+  disabled?: boolean
+  onChange: (value: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const selected = options.find((o) => o.value === value) ?? null
+
+  return (
+    <Popover open={open && !disabled} onOpenChange={(next) => !disabled && setOpen(next)}>
+      <PopoverTrigger asChild>
+        <button
+          id={id}
+          type="button"
+          disabled={disabled}
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          className={cn(
+            "flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 text-left text-xs font-medium text-foreground transition-colors hover:border-[#a21c78]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/30 disabled:cursor-not-allowed disabled:opacity-50",
+            open && "border-[#a21c78] ring-2 ring-[#a21c78]/20",
+          )}
+        >
+          <span className={cn("truncate", !selected && "text-muted-foreground")}>
+            {selected ? selected.label : placeholder}
+          </span>
+          <ChevronDown
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              open && "rotate-180 text-[#a21c78]",
+            )}
+          />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        collisionPadding={16}
+        avoidCollisions
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen(false)
+        }}
+        className="pointer-events-auto z-[70] w-[var(--radix-popover-trigger-width)] min-w-[200px] border-border bg-card p-1 text-foreground shadow-xl"
+      >
+        <div role="listbox" className="max-h-56 space-y-0.5 overflow-y-auto p-0.5">
+          {options.length === 0 ? (
+            <p className="px-2.5 py-3 text-center text-xs text-muted-foreground">
+              No options available.
+            </p>
+          ) : (
+            options.map((opt) => {
+              const active = opt.value === value
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onChange(opt.value)
+                    setOpen(false)
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors",
+                    active
+                      ? "bg-[#a21c78]/12 font-semibold text-[#a21c78] dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]"
+                      : "text-foreground hover:bg-[#a21c78]/8 hover:text-[#a21c78] dark:hover:text-[#F0ABDC]",
+                  )}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate">{opt.label}</span>
+                    {opt.subtitle ? (
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {opt.subtitle}
+                      </span>
+                    ) : null}
+                  </span>
+                  {active ? <Check className="size-3.5 shrink-0 text-[#a21c78]" /> : null}
+                </button>
+              )
+            })
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 export function PartnerBookingsPage() {
   const { profile } = useAuth()
-  const { venues, activeVenue, isCombinedView, isLocalBranch, isLoading: venuesLoading } =
-    useVenuePermissions()
+  const {
+    venues,
+    activeVenue,
+    isCombinedView,
+    isMultiBranch,
+    isLocalBranch,
+    isLoading: venuesLoading,
+  } = useVenuePermissions()
   const bookingsQuery = usePartnerBookings(profile?.id ?? null)
   const noShowMutation = useMarkPartnerBookingNoShowMutation()
+  const occupancy = useOccupancyStore()
+
   const [search, setSearch] = useState("")
   const [actionError, setActionError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const accessibleVenueIds = new Set(venues.map((venue) => venue.id))
-  const venueNames = new Map(venues.map((venue) => [venue.id, venue.name]))
+  const [walkInOpen, setWalkInOpen] = useState(false)
+  const [modalBranchId, setModalBranchId] = useState("")
+  const [modalRoomId, setModalRoomId] = useState("")
+  const [modalUnitId, setModalUnitId] = useState("")
+  const [modalDuration, setModalDuration] = useState<WalkInDuration>(60)
+  const [modalGuestNote, setModalGuestNote] = useState("")
+  const [modalError, setModalError] = useState<AppError | null>(null)
+
+  const accessibleVenueIds = useMemo(() => new Set(venues.map((v) => v.id)), [venues])
+  const venueNames = useMemo(() => new Map(venues.map((v) => [v.id, v.name])), [venues])
+
+  const scopedVenues = useMemo(
+    () => (!isCombinedView && activeVenue ? [activeVenue] : venues),
+    [isCombinedView, activeVenue, venues],
+  )
+
+  const activeWalkIns = useMemo(() => {
+    const items: Array<{
+      key: string
+      branchId: string
+      branchName: string
+      unitId: string
+      unitName: string
+      roomName: string
+      playerLabel: string
+      startedAt: string
+      endsAt: string
+      remaining: ReturnType<typeof getRemainingMinutes>
+      endingSoon: boolean
+    }> = []
+
+    for (const venue of scopedVenues) {
+      const resources = venue.resources ?? []
+      const resMap = new Map<string, ResourceRow>(resources.map((r) => [r.id, r]))
+      for (const res of resources) {
+        if (res.is_zone) continue
+        const key = makeOccupancyKey(venue.id, res.id)
+        const session = occupancy.sessions[key]
+        if (!session || session.status !== "occupied") continue
+        const parentRoom = res.parent_id ? resMap.get(res.parent_id) : null
+        const remaining = getRemainingMinutes(session, occupancy.nowMs)
+        items.push({
+          key,
+          branchId: venue.id,
+          branchName: venue.name,
+          unitId: res.id,
+          unitName: res.name,
+          roomName: parentRoom?.name ?? "Standalone",
+          playerLabel: session.playerLabel || "Walk-in",
+          startedAt: session.startedAt,
+          endsAt: session.endsAt,
+          remaining,
+          endingSoon: remaining.isOverdue || remaining.minutesLeft <= 10,
+        })
+      }
+    }
+
+    return items.sort((a, b) => Date.parse(a.endsAt) - Date.parse(b.endsAt))
+  }, [scopedVenues, occupancy.sessions, occupancy.nowMs])
+
+  const modalBranch = useMemo(
+    () => venues.find((v) => v.id === modalBranchId) ?? activeVenue ?? venues[0] ?? null,
+    [venues, modalBranchId, activeVenue],
+  )
+
+  const { modalRooms, modalStandalone, modalUnitsByRoom } = useMemo(() => {
+    const list = modalBranch?.resources ?? []
+    const rList: ResourceRow[] = []
+    const sList: ResourceRow[] = []
+    const byRoom = new Map<string, ResourceRow[]>()
+
+    for (const r of list) {
+      if (r.is_zone) {
+        rList.push(r)
+      } else if (r.parent_id) {
+        const group = byRoom.get(r.parent_id) ?? []
+        group.push(r)
+        byRoom.set(r.parent_id, group)
+      } else {
+        sList.push(r)
+      }
+    }
+    return { modalRooms: rList, modalStandalone: sList, modalUnitsByRoom: byRoom }
+  }, [modalBranch])
+
+  const modalRoomOptions = useMemo<SimpleOption[]>(() => {
+    if (!modalBranch) return []
+    const opts: SimpleOption[] = modalRooms.map((room) => {
+      const avail = (modalUnitsByRoom.get(room.id) ?? []).filter((u) => {
+        if (u.operational_status === "maintenance" || room.operational_status === "maintenance") {
+          return false
+        }
+        const s = occupancy.sessions[makeOccupancyKey(modalBranch.id, u.id)]
+        return !s || s.status !== "occupied"
+      }).length
+      return {
+        value: room.id,
+        label: room.name,
+        subtitle: `${avail} available`,
+      }
+    })
+    if (modalStandalone.length > 0) {
+      const avail = modalStandalone.filter((u) => {
+        if (u.operational_status === "maintenance") return false
+        const s = occupancy.sessions[makeOccupancyKey(modalBranch.id, u.id)]
+        return !s || s.status !== "occupied"
+      }).length
+      opts.push({
+        value: STANDALONE_ROOM_KEY,
+        label: "Standalone Units",
+        subtitle: `${avail} available`,
+      })
+    }
+    return opts
+  }, [modalBranch, modalRooms, modalStandalone, modalUnitsByRoom, occupancy.sessions])
+
+  const modalAvailableUnits = useMemo<ResourceRow[]>(() => {
+    if (!modalBranch || !modalRoomId) return []
+    const candidates =
+      modalRoomId === STANDALONE_ROOM_KEY
+        ? modalStandalone
+        : (modalUnitsByRoom.get(modalRoomId) ?? [])
+    const parentRoom = modalRooms.find((r) => r.id === modalRoomId)
+    return candidates.filter((u) => {
+      if (
+        u.operational_status === "maintenance" ||
+        parentRoom?.operational_status === "maintenance"
+      ) {
+        return false
+      }
+      const s = occupancy.sessions[makeOccupancyKey(modalBranch.id, u.id)]
+      return !s || s.status !== "occupied"
+    })
+  }, [modalBranch, modalRoomId, modalStandalone, modalUnitsByRoom, modalRooms, occupancy.sessions])
+
+  const modalAvailableUnitOptions = useMemo<SimpleOption[]>(() => {
+    if (!modalBranch || !modalRoomId || modalAvailableUnits.length === 0) return []
+    const count = modalAvailableUnits.length
+    const parentRoom = modalRooms.find((r) => r.id === modalRoomId)
+    const entireOption: SimpleOption = {
+      value: ENTIRE_ROOM_VALUE,
+      label: `Entire Room · ${count} ${count === 1 ? "unit" : "units"}`,
+      subtitle:
+        modalRoomId === STANDALONE_ROOM_KEY
+          ? "Occupy all available standalone units"
+          : `Occupy all available in ${parentRoom?.name ?? "this room"}`,
+    }
+    return [
+      entireOption,
+      ...modalAvailableUnits.map((u) => ({
+        value: u.id,
+        label: u.name,
+        subtitle: u.category ?? "Unit",
+      })),
+    ]
+  }, [modalBranch, modalRoomId, modalAvailableUnits, modalRooms])
+
+  function openWalkInModal() {
+    setModalError(null)
+    const targetBranch = activeVenue ?? venues[0] ?? null
+    if (!targetBranch) return
+    setModalBranchId(targetBranch.id)
+    const firstRoom = (targetBranch.resources ?? []).find((r) => r.is_zone)
+    const hasStandalone = (targetBranch.resources ?? []).some((r) => !r.is_zone && !r.parent_id)
+    const initialRoomId = firstRoom?.id ?? (hasStandalone ? STANDALONE_ROOM_KEY : "")
+    setModalRoomId(initialRoomId)
+    setModalUnitId("")
+    setModalDuration(60)
+    setModalGuestNote("")
+    setWalkInOpen(true)
+  }
+
+  function handleConfirmWalkIn() {
+    setModalError(null)
+    if (!modalBranch || !modalRoomId || !modalUnitId) {
+      setModalError(
+        normalizeError("Select a room and an available unit to start a walk-in.", {
+          source: "ui",
+          operation: "validate_walk_in",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
+      return
+    }
+
+    const label = modalGuestNote.trim() || "Walk-in"
+
+    if (modalUnitId === ENTIRE_ROOM_VALUE) {
+      if (modalAvailableUnits.length === 0) {
+        setModalError(
+          normalizeError("No available units left in this room.", {
+            source: "ui",
+            operation: "validate_walk_in_room",
+            httpStatus: 409,
+            log: false,
+          }),
+        )
+        return
+      }
+      const created = occupancy.startWalkInBatch(
+        modalBranch.id,
+        modalAvailableUnits.map((u) => u.id),
+        modalDuration,
+        label,
+      )
+      const first = created[0]
+      if (!first) return
+      const roomLabel =
+        modalRoomId === STANDALONE_ROOM_KEY
+          ? "Standalone Units"
+          : (modalRooms.find((r) => r.id === modalRoomId)?.name ?? "Room")
+      const count = created.length
+      setWalkInOpen(false)
+      setNotice(
+        `${roomLabel} (${count} ${count === 1 ? "unit" : "units"}) occupied until ${formatEndsAtLabel(first.endsAt)}.`,
+      )
+      return
+    }
+
+    const unit = (modalBranch.resources ?? []).find((r) => r.id === modalUnitId)
+    if (!unit) return
+    const session = occupancy.startWalkIn(modalBranch.id, unit.id, modalDuration, label)
+    setWalkInOpen(false)
+    setNotice(`${unit.name} occupied until ${formatEndsAtLabel(session.endsAt)}.`)
+  }
+
   const allBookings = (bookingsQuery.data ?? []).filter((booking) =>
     accessibleVenueIds.has(booking.venue_id),
   )
@@ -99,17 +475,151 @@ export function PartnerBookingsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-foreground">
-            <CalendarCheck2 className="size-5 text-primary" />
+            <CalendarCheck2 className="size-5 text-[#a21c78]" />
             <span>Bookings</span>
           </h1>
           <p className="text-sm text-muted-foreground">
             {isCombinedView
-              ? `Consolidated reservations across ${venues.length} accessible branches.`
-              : `Reservations, payment outcomes, and payouts for ${activeVenue?.name ?? "selected branch"}.`}
+              ? `Consolidated reservations & walk-ins across ${venues.length} accessible branches.`
+              : `Reservations & live walk-ins for ${activeVenue?.name ?? "your venue"}.`}
           </p>
         </div>
-        <BranchSelector />
+        <div className="flex flex-wrap items-center gap-2">
+          <BranchSelector />
+          <Button
+            type="button"
+            size="sm"
+            onClick={openWalkInModal}
+            className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+          >
+            <Plus className="size-4" />
+            Walk-In
+          </Button>
+        </div>
       </div>
+
+      {actionError ? (
+        <ErrorAlert
+          error={actionError}
+          title="Could not update booking"
+          operation={actionError.operation}
+          onDismiss={() => setActionError(null)}
+        />
+      ) : null}
+      {notice ? (
+        <Notice
+          tone="success"
+          title="Updated"
+          autoDismissMs={5000}
+          onDismiss={() => setNotice(null)}
+        >
+          {notice}
+        </Notice>
+      ) : null}
+
+      {/* Active Walk-Ins Strip */}
+      <Card id="active-walk-ins" className="border-border bg-card text-foreground">
+        <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border/70 pb-3">
+          <div className="flex items-center gap-2">
+            <Clock className="size-4 text-[#a21c78]" />
+            <CardTitle className="text-base">Active Walk-Ins</CardTitle>
+            <Badge className="bg-[#a21c78]/12 text-[11px] font-semibold tabular-nums text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
+              {activeWalkIns.length}
+            </Badge>
+          </div>
+          {activeWalkIns.some((item) => item.endingSoon) ? (
+            <Badge className="bg-amber-500/15 text-[10px] font-semibold text-amber-700 hover:bg-amber-500/15 dark:text-amber-400">
+              <AlertTriangle className="mr-1 size-3" />
+              {activeWalkIns.filter((item) => item.endingSoon).length} ending soon
+            </Badge>
+          ) : null}
+        </CardHeader>
+        <CardContent className="pt-4">
+          {activeWalkIns.length === 0 ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              No active walk-in sessions right now. Click <strong>+ Walk-In</strong> or mark any
+              unit occupied from Venue → Layout.
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {activeWalkIns.map((item) => (
+                <div
+                  key={item.key}
+                  className={cn(
+                    "flex flex-col justify-between gap-3 rounded-xl border p-3.5 text-xs",
+                    item.remaining.isOverdue
+                      ? "border-destructive/50 bg-destructive/10"
+                      : item.endingSoon
+                        ? "border-amber-500/50 bg-amber-500/10"
+                        : "border-border bg-background",
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-foreground">
+                        {item.roomName} · {item.unitName}
+                      </p>
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {item.playerLabel}
+                        {isCombinedView ? ` · ${item.branchName}` : ""}
+                      </p>
+                    </div>
+                    <Badge
+                      className={cn(
+                        "shrink-0 text-[10px] font-semibold tabular-nums text-white",
+                        item.remaining.isOverdue
+                          ? "bg-destructive hover:bg-destructive"
+                          : item.endingSoon
+                            ? "bg-amber-600 hover:bg-amber-600"
+                            : "bg-[#a21c78] hover:bg-[#a21c78]",
+                      )}
+                    >
+                      {item.remaining.badgeLabel}
+                    </Badge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] tabular-nums text-muted-foreground">
+                      {formatEndsAtLabel(item.startedAt)} – {formatEndsAtLabel(item.endsAt)}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        className="border-border bg-card hover:border-[#a21c78] hover:text-[#a21c78]"
+                        onClick={() => {
+                          const updated = occupancy.extendWalkIn(item.branchId, item.unitId, 30)
+                          if (updated) {
+                            setNotice(
+                              `${item.unitName} extended by 30m until ${formatEndsAtLabel(updated.endsAt)}.`,
+                            )
+                          }
+                        }}
+                      >
+                        <Plus className="size-3" />
+                        +30m
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        className="bg-foreground text-background hover:bg-foreground/90"
+                        onClick={() => {
+                          occupancy.releaseUnit(item.branchId, item.unitId)
+                          setNotice(`${item.unitName} is now available.`)
+                        }}
+                      >
+                        <RotateCcw className="size-3" />
+                        Free Up
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <Card className="border-border bg-card text-foreground">
@@ -119,7 +629,9 @@ export function PartnerBookingsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-nums">{bookings.length}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Across owned venues</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {isMultiBranch ? "Across selected scope" : "For your venue"}
+            </p>
           </CardContent>
         </Card>
 
@@ -145,25 +657,6 @@ export function PartnerBookingsPage() {
           </CardContent>
         </Card>
       </div>
-
-      {actionError ? (
-        <ErrorAlert
-          error={actionError}
-          title="Could not update booking"
-          operation={actionError.operation}
-          onDismiss={() => setActionError(null)}
-        />
-      ) : null}
-      {notice ? (
-        <Notice
-          tone="success"
-          title="Updated"
-          autoDismissMs={5000}
-          onDismiss={() => setNotice(null)}
-        >
-          {notice}
-        </Notice>
-      ) : null}
 
       <Card className="border-border bg-card text-foreground">
         <CardHeader className="border-b border-border/70">
@@ -252,6 +745,141 @@ export function PartnerBookingsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Quick + Walk-In Modal */}
+      <Dialog
+        open={walkInOpen}
+        onOpenChange={(open) => {
+          setWalkInOpen(open)
+          if (!open) setModalError(null)
+        }}
+      >
+        <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto border-border bg-card text-foreground sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Start Quick Walk-In</DialogTitle>
+            <DialogDescription>
+              Pick an available room &amp; unit and choose session duration.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            {modalError ? (
+              <ErrorAlert
+                error={modalError}
+                operation={modalError.operation}
+                onDismiss={() => setModalError(null)}
+              />
+            ) : null}
+
+            {isMultiBranch && isCombinedView ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="walkin-branch" className="text-xs font-semibold">
+                  Branch
+                </Label>
+                <ModalDropdown
+                  id="walkin-branch"
+                  value={modalBranch?.id ?? ""}
+                  placeholder="Select branch"
+                  options={venues.map((v) => ({ value: v.id, label: v.name }))}
+                  onChange={(nextId) => {
+                    setModalBranchId(nextId)
+                    const nextBranch = venues.find((v) => v.id === nextId)
+                    const firstRoom = (nextBranch?.resources ?? []).find((r) => r.is_zone)
+                    const hasStandalone = (nextBranch?.resources ?? []).some(
+                      (r) => !r.is_zone && !r.parent_id,
+                    )
+                    setModalRoomId(firstRoom?.id ?? (hasStandalone ? STANDALONE_ROOM_KEY : ""))
+                    setModalUnitId("")
+                  }}
+                />
+              </div>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="walkin-room" className="text-xs font-semibold">
+                  1. Room
+                </Label>
+                <ModalDropdown
+                  id="walkin-room"
+                  value={modalRoomId}
+                  placeholder="Select room"
+                  options={modalRoomOptions}
+                  onChange={(nextRoomId) => {
+                    setModalRoomId(nextRoomId)
+                    setModalUnitId("")
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="walkin-unit" className="text-xs font-semibold">
+                  2. Available Unit
+                </Label>
+                <ModalDropdown
+                  id="walkin-unit"
+                  value={modalUnitId}
+                  placeholder={modalRoomId ? "Select unit" : "Pick room first"}
+                  options={modalAvailableUnitOptions}
+                  disabled={!modalRoomId}
+                  onChange={setModalUnitId}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Duration</Label>
+              <div className="grid grid-cols-4 gap-2">
+                {WALK_IN_DURATIONS.map((mins) => {
+                  const active = modalDuration === mins
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setModalDuration(mins)}
+                      className={cn(
+                        "h-9 rounded-full border text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]",
+                        active
+                          ? "border-[#a21c78] bg-[#a21c78] text-white"
+                          : "border-border bg-background text-foreground hover:border-[#a21c78]/50 hover:text-[#a21c78]",
+                      )}
+                    >
+                      {mins}m
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="walkin-guest" className="text-xs font-semibold">
+                Guest Note (optional)
+              </Label>
+              <Input
+                id="walkin-guest"
+                value={modalGuestNote}
+                onChange={(e) => setModalGuestNote(e.target.value)}
+                placeholder="Walk-in"
+                className="bg-background"
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setWalkInOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmWalkIn}
+              className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+            >
+              <Play className="size-3.5" />
+              Mark Occupied
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

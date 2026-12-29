@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react"
+import { Suspense, useEffect, useState } from "react"
 import {
   Building2,
   Clock,
@@ -15,6 +15,7 @@ import {
   Phone,
   Plus,
   Send,
+  Trash2,
 } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Badge } from "@/components/ui/badge"
@@ -28,18 +29,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
 import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
+import { BranchEditorView } from "@/components/partner/branch-editor-view"
+import { useNewLocationModal } from "@/components/partner/new-location-modal"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { normalizeError, type AppError } from "@/lib/errors"
-import {
-  getBranchPublishReadiness,
-  isLocalBranchId,
-  slugifyBranchName,
-} from "@/lib/partner-branches"
+import { getBranchPublishReadiness, isLocalBranchId } from "@/lib/partner-branches"
 import type { VenueWithResources } from "@/lib/queries/partner"
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn, readVenueImages } from "@/lib/utils"
@@ -63,37 +59,20 @@ export default function PartnerVenuesPage() {
   const {
     venues,
     branchesById,
-    brandProfile,
     can,
     isOwner,
     isLocalBranch,
     setSelectedBranchId,
-    createBranch,
     updateLocalBranch,
+    removeLocalBranch,
   } = useVenuePermissions()
+  const { openNewLocationModal } = useNewLocationModal()
   const canEdit = isOwner || can("edit_venue_profile")
 
-  const [createOpen, setCreateOpen] = useState(false)
-  const [newName, setNewName] = useState("")
-  const [newSlug, setNewSlug] = useState("")
-  const [newAddress, setNewAddress] = useState("")
-  const [newEmail, setNewEmail] = useState("")
-  const [newPhone, setNewPhone] = useState("")
-  const [newWhatsapp, setNewWhatsapp] = useState("")
-  const [newLat, setNewLat] = useState("")
-  const [newLng, setNewLng] = useState("")
-  const [newDescription, setNewDescription] = useState("")
-  const [createError, setCreateError] = useState<AppError | null>(null)
-
+  const [deleteTarget, setDeleteTarget] = useState<VenueWithResources | null>(null)
   const [publishingId, setPublishingId] = useState<string | null>(null)
   const [pageError, setPageError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-
-  const openAddBranchModal = useCallback(() => {
-    if (!isOwner) return
-    setCreateError(null)
-    setCreateOpen(true)
-  }, [isOwner])
 
   async function handleTogglePublish(venue: VenueWithResources) {
     if (!canEdit) return
@@ -149,84 +128,35 @@ export default function PartnerVenuesPage() {
     }
   }
 
-  function handleCreateBranch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setCreateError(null)
-    if (!newName.trim() || !newAddress.trim()) {
-      setCreateError(
-        normalizeError("Branch name and street address are required to create a draft.", {
-          source: "ui",
-          operation: "validate_create_branch",
-          httpStatus: 400,
-          log: false,
-        }),
-      )
-      return
-    }
-    const latVal = newLat.trim() ? Number(newLat) : null
-    const lngVal = newLng.trim() ? Number(newLng) : null
-    if (
-      (latVal !== null && (!Number.isFinite(latVal) || latVal < -90 || latVal > 90)) ||
-      (lngVal !== null && (!Number.isFinite(lngVal) || lngVal < -180 || lngVal > 180))
-    ) {
-      setCreateError(
-        normalizeError("Latitude must be -90 to 90 and longitude must be -180 to 180.", {
-          source: "ui",
-          operation: "validate_create_branch_coords",
-          httpStatus: 400,
-          log: false,
-        }),
-      )
-      return
-    }
-    if ((latVal === null) !== (lngVal === null)) {
-      setCreateError(
-        normalizeError("Enter both latitude and longitude, or leave both empty.", {
-          source: "ui",
-          operation: "validate_create_branch_coords",
-          httpStatus: 400,
-          log: false,
-        }),
-      )
-      return
-    }
-    try {
-      const created = createBranch({
-        name: newName.trim(),
-        slug: newSlug.trim() || slugifyBranchName(newName),
-        address: newAddress.trim(),
-        businessEmail: newEmail.trim() || brandProfile.supportEmail,
-        businessPhone: newPhone.trim() || brandProfile.supportPhone,
-        businessWhatsapp: newWhatsapp.trim() || undefined,
-        latitude: latVal,
-        longitude: lngVal,
-        description: newDescription.trim() || undefined,
-        status: "draft",
-      })
-      setCreateOpen(false)
-      setNewName("")
-      setNewSlug("")
-      setNewAddress("")
-      setNewEmail("")
-      setNewPhone("")
-      setNewWhatsapp("")
-      setNewLat("")
-      setNewLng("")
-      setNewDescription("")
-      setNotice(
-        `Draft branch "${created.name}" created. Complete timings and at least one active room/unit to publish.`,
-      )
-    } catch (err) {
-      setCreateError(normalizeError(err, { source: "ui", operation: "create_branch" }))
-    }
+  function handleConfirmDeleteLocal() {
+    if (!deleteTarget) return
+    const name = deleteTarget.name
+    removeLocalBranch(deleteTarget.id)
+    setDeleteTarget(null)
+    setNotice(`Removed draft branch "${name}".`)
   }
 
   const publishedCount = venues.filter((v) => v.status === "published").length
 
+  if (venues.length === 1) {
+    return (
+      <>
+        <Suspense fallback={null}>
+          <CreateBranchQuerySync onOpen={openNewLocationModal} />
+        </Suspense>
+        <BranchEditorView
+          branch={venues[0]}
+          singleVenueMode
+          onRequestAddLocation={openNewLocationModal}
+        />
+      </>
+    )
+  }
+
   return (
     <div className="space-y-6">
       <Suspense fallback={null}>
-        <CreateBranchQuerySync onOpen={openAddBranchModal} />
+        <CreateBranchQuerySync onOpen={openNewLocationModal} />
       </Suspense>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -237,8 +167,7 @@ export default function PartnerVenuesPage() {
           </h1>
           <p className="text-sm text-muted-foreground">
             <span className="font-medium tabular-nums text-foreground">{venues.length}</span>{" "}
-            {venues.length === 1 ? "branch" : "branches"} ·{" "}
-            <span className="tabular-nums">{publishedCount} published</span> ·{" "}
+            branches · <span className="tabular-nums">{publishedCount} published</span> ·{" "}
             <span className="tabular-nums">{venues.length - publishedCount} draft</span>
           </p>
         </div>
@@ -247,7 +176,7 @@ export default function PartnerVenuesPage() {
           <Button
             type="button"
             size="sm"
-            onClick={openAddBranchModal}
+            onClick={openNewLocationModal}
             className="w-fit bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
           >
             <Plus className="size-4" />
@@ -278,19 +207,19 @@ export default function PartnerVenuesPage() {
         <Card className="border-border bg-card text-foreground">
           <CardContent className="py-12 text-center">
             <Building2 className="mx-auto size-10 text-muted-foreground/70" />
-            <h2 className="mt-3 text-base font-semibold">No branches yet</h2>
+            <h2 className="mt-3 text-base font-semibold">No venue yet</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Create your first branch to configure timings, layout, and media.
+              Add your first location to configure timings, layout, and media.
             </p>
             {isOwner ? (
               <Button
                 type="button"
                 size="sm"
-                onClick={openAddBranchModal}
+                onClick={openNewLocationModal}
                 className="mt-4 bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
               >
                 <Plus className="size-4" />
-                Add Branch
+                Add Location
               </Button>
             ) : null}
           </CardContent>
@@ -356,18 +285,40 @@ export default function PartnerVenuesPage() {
 
                 <CardContent className="flex flex-1 flex-col justify-between gap-4 p-4">
                   <div className="space-y-3">
-                    <div>
-                      <Link
-                        href={detailHref}
-                        onClick={() => setSelectedBranchId(branch.id)}
-                        className="block truncate text-base font-bold text-foreground transition-colors hover:text-[#a21c78]"
-                      >
-                        {branch.name}
-                      </Link>
-                      <p className="mt-0.5 flex items-start gap-1.5 text-xs text-muted-foreground">
-                        <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#a21c78]" />
-                        <span className="line-clamp-2">{branch.address}</span>
-                      </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <Link
+                          href={detailHref}
+                          onClick={() => setSelectedBranchId(branch.id)}
+                          className="flex flex-wrap items-center gap-2 text-base font-bold text-foreground transition-colors hover:text-[#a21c78]"
+                        >
+                          <span className="truncate">{branch.name}</span>
+                          {summary?.areaLabel ? (
+                            <Badge
+                              variant="outline"
+                              className="border-[#a21c78]/30 bg-[#a21c78]/[0.06] text-[10px] font-medium text-[#a21c78] dark:text-[#F0ABDC]"
+                            >
+                              {summary.areaLabel}
+                            </Badge>
+                          ) : null}
+                        </Link>
+                        <p className="mt-0.5 flex items-start gap-1.5 text-xs text-muted-foreground">
+                          <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#a21c78]" />
+                          <span className="line-clamp-2">{branch.address}</span>
+                        </p>
+                      </div>
+                      {isOwner && local ? (
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={`Delete draft ${branch.name}`}
+                          onClick={() => setDeleteTarget(branch)}
+                          className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      ) : null}
                     </div>
 
                     <div className="grid grid-cols-3 gap-2 text-center">
@@ -412,7 +363,7 @@ export default function PartnerVenuesPage() {
                         className="border-border bg-card hover:border-[#a21c78]/50 hover:text-[#a21c78]"
                         onClick={() => setSelectedBranchId(branch.id)}
                       >
-                        <Link href="/partner/dashboard/hours">
+                        <Link href={`${detailHref}?tab=hours`}>
                           <Clock className="size-3" />
                           Timings
                         </Link>
@@ -424,7 +375,7 @@ export default function PartnerVenuesPage() {
                         className="border-border bg-card hover:border-[#a21c78]/50 hover:text-[#a21c78]"
                         onClick={() => setSelectedBranchId(branch.id)}
                       >
-                        <Link href="/partner/dashboard/resources">
+                        <Link href={`${detailHref}?tab=layout`}>
                           <Layers className="size-3" />
                           Layout
                         </Link>
@@ -474,138 +425,23 @@ export default function PartnerVenuesPage() {
         </div>
       )}
 
-      {/* Lightweight Add Branch Draft Modal */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="bg-card text-foreground sm:max-w-lg">
+      <Dialog open={deleteTarget !== null} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent className="bg-card text-foreground sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Add Branch</DialogTitle>
+            <DialogTitle>Delete draft &ldquo;{deleteTarget?.name}&rdquo;?</DialogTitle>
             <DialogDescription>
-              Create a Draft branch with just a name and address. Media, operating timings, and
-              rooms/units can be added anytime before publishing.
+              This removes the unsynced local draft branch. If only one venue remains, the portal
+              will automatically simplify back to single-venue mode.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateBranch} className="space-y-4">
-            {createError ? (
-              <ErrorAlert
-                error={createError}
-                operation={createError.operation}
-                onDismiss={() => setCreateError(null)}
-              />
-            ) : null}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="new-branch-name">Branch Name</Label>
-                <Input
-                  id="new-branch-name"
-                  required
-                  value={newName}
-                  onChange={(e) => {
-                    setNewName(e.target.value)
-                    if (!newSlug) setNewSlug(slugifyBranchName(e.target.value))
-                  }}
-                  placeholder="e.g. Clifton Arena"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="new-branch-slug">URL Slug</Label>
-                <Input
-                  id="new-branch-slug"
-                  value={newSlug}
-                  onChange={(e) => setNewSlug(slugifyBranchName(e.target.value))}
-                  placeholder="clifton-arena"
-                  className="font-mono text-xs"
-                />
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="new-branch-address">Street Address</Label>
-              <Input
-                id="new-branch-address"
-                required
-                value={newAddress}
-                onChange={(e) => setNewAddress(e.target.value)}
-                placeholder="Plot 4, Block 2, Clifton"
-              />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="new-branch-lat">Latitude (optional)</Label>
-                <Input
-                  id="new-branch-lat"
-                  type="number"
-                  step="any"
-                  value={newLat}
-                  onChange={(e) => setNewLat(e.target.value)}
-                  placeholder="24.813800"
-                  className="tabular-nums"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="new-branch-lng">Longitude (optional)</Label>
-                <Input
-                  id="new-branch-lng"
-                  type="number"
-                  step="any"
-                  value={newLng}
-                  onChange={(e) => setNewLng(e.target.value)}
-                  placeholder="67.030000"
-                  className="tabular-nums"
-                />
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="new-branch-email">Business Email (optional)</Label>
-                <Input
-                  id="new-branch-email"
-                  type="email"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder={brandProfile.supportEmail || "clifton@venue.pk"}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="new-branch-phone">Business Phone (optional)</Label>
-                <Input
-                  id="new-branch-phone"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  placeholder={brandProfile.supportPhone || "021-35890123"}
-                />
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="new-branch-wa">WhatsApp (optional)</Label>
-              <Input
-                id="new-branch-wa"
-                value={newWhatsapp}
-                onChange={(e) => setNewWhatsapp(e.target.value)}
-                placeholder="0300-1234567"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="new-branch-desc">Description (optional)</Label>
-              <Textarea
-                id="new-branch-desc"
-                rows={2}
-                value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
-                placeholder="Short branch overview..."
-              />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
-              >
-                <Plus className="size-4" />
-                Add Draft Branch
-              </Button>
-            </DialogFooter>
-          </form>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" onClick={handleConfirmDeleteLocal}>
+              Delete Draft
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
