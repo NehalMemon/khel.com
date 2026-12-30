@@ -761,6 +761,238 @@ export type Database = {
         }
         Relationships: []
       }
+      venue_post_comment_reports: {
+        Row: {
+          comment_id: string
+          created_at: string
+          id: string
+          reason: string
+          reporter_id: string
+          status: string
+        }
+        Insert: {
+          comment_id: string
+          created_at?: string
+          id?: string
+          reason: string
+          reporter_id: string
+          status?: string
+        }
+        Update: {
+          comment_id?: string
+          created_at?: string
+          id?: string
+          reason?: string
+          reporter_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_post_comment_reports_comment_id_fkey"
+            columns: ["comment_id"]
+            isOneToOne: false
+            referencedRelation: "venue_post_comments"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      venue_post_comments: {
+        Row: {
+          body: string
+          created_at: string
+          id: string
+          parent_comment_id: string | null
+          post_id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          body: string
+          created_at?: string
+          id?: string
+          parent_comment_id?: string | null
+          post_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          id?: string
+          parent_comment_id?: string | null
+          post_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_post_comments_parent_comment_id_fkey"
+            columns: ["parent_comment_id"]
+            isOneToOne: false
+            referencedRelation: "venue_post_comments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "venue_post_comments_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "venue_posts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      venue_post_likes: {
+        Row: {
+          created_at: string
+          post_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          post_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          post_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_post_likes_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "venue_posts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      venue_post_registrations: {
+        Row: {
+          created_at: string
+          id: string
+          post_id: string
+          responses: Json
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          post_id: string
+          responses: Json
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          post_id?: string
+          responses?: Json
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_post_registrations_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "venue_posts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      venue_posts: {
+        Row: {
+          author_id: string
+          content: string
+          created_at: string
+          has_registration: boolean
+          id: string
+          image_public_id: string | null
+          image_url: string | null
+          registration_fields: Json
+          registration_title: string | null
+          updated_at: string
+          venue_id: string
+        }
+        Insert: {
+          author_id: string
+          content: string
+          created_at?: string
+          has_registration?: boolean
+          id?: string
+          image_public_id?: string | null
+          image_url?: string | null
+          registration_fields?: Json
+          registration_title?: string | null
+          updated_at?: string
+          venue_id: string
+        }
+        Update: {
+          author_id?: string
+          content?: string
+          created_at?: string
+          has_registration?: boolean
+          id?: string
+          image_public_id?: string | null
+          image_url?: string | null
+          registration_fields?: Json
+          registration_title?: string | null
+          updated_at?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_posts_venue_id_fkey"
+            columns: ["venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      venue_reviews: {
+        Row: {
+          author_id: string
+          author_name: string
+          comment: string
+          created_at: string
+          id: string
+          rating: number
+          tags: string[]
+          updated_at: string
+          venue_id: string
+        }
+        Insert: {
+          author_id: string
+          author_name: string
+          comment: string
+          created_at?: string
+          id?: string
+          rating: number
+          tags?: string[]
+          updated_at?: string
+          venue_id: string
+        }
+        Update: {
+          author_id?: string
+          author_name?: string
+          comment?: string
+          created_at?: string
+          id?: string
+          rating?: number
+          tags?: string[]
+          updated_at?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_reviews_venue_id_fkey"
+            columns: ["venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       venue_roles: {
         Row: {
           created_at: string

@@ -1,11 +1,15 @@
 "use client"
 
 import Link from "next/link"
-import { useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { Suspense, useEffect, useState } from "react"
 import {
   Building2,
   ChevronRight,
+  FileText,
   Lock,
+  MapPin,
+  Plus,
   Settings,
   ShieldCheck,
   Shuffle,
@@ -15,6 +19,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Notice } from "@/components/app/notice"
 import { BranchSelector } from "@/components/partner/branch-selector"
+import PartnerLogsPanel from "@/components/partner/logs-panel"
+import { useNewLocationModal } from "@/components/partner/new-location-modal"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import {
   getPrivateRoomPolicyLabel,
@@ -24,7 +30,26 @@ import {
 } from "@/lib/partner-settings"
 import { cn } from "@/lib/utils"
 
-type SettingsSection = "general" | "out-of-service" | "permissions"
+type SettingsSection = "general" | "locations" | "out-of-service" | "permissions" | "audit-logs"
+
+function SettingsSectionQuerySync({ onSelect }: { onSelect: (section: SettingsSection) => void }) {
+  const searchParams = useSearchParams()
+  const raw = searchParams.get("section")
+
+  useEffect(() => {
+    if (
+      raw === "general" ||
+      raw === "locations" ||
+      raw === "out-of-service" ||
+      raw === "permissions" ||
+      raw === "audit-logs"
+    ) {
+      onSelect(raw)
+    }
+  }, [raw, onSelect])
+
+  return null
+}
 
 const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   title: string
@@ -38,12 +63,16 @@ const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     title: "OPERATIONS",
     items: [
       { id: "general", label: "General", icon: Building2 },
+      { id: "locations", label: "Locations", icon: MapPin },
       { id: "out-of-service", label: "Out-of-Service Policy", icon: Shuffle },
     ],
   },
   {
     title: "ACCESS & TEAM",
-    items: [{ id: "permissions", label: "Permissions", icon: ShieldCheck }],
+    items: [
+      { id: "permissions", label: "Permissions", icon: ShieldCheck },
+      { id: "audit-logs", label: "Audit Logs", icon: FileText },
+    ],
   },
 ]
 
@@ -72,8 +101,9 @@ const POLICY_OPTIONS: ReadonlyArray<{
 ]
 
 export default function PartnerSettingsPage() {
-  const { venues, activeVenue, isCombinedView, setSelectedBranchId, can, isOwner } =
+  const { venues, activeVenue, isCombinedView, isMultiBranch, setSelectedBranchId, can, isOwner } =
     useVenuePermissions()
+  const { openNewLocationModal } = useNewLocationModal()
   const canEdit = isOwner || can("edit_venue_profile") || can("manage_zones")
 
   const [activeSection, setActiveSection] = useState<SettingsSection>("out-of-service")
@@ -112,14 +142,20 @@ export default function PartnerSettingsPage() {
 
   const branchLabel = isCombinedView
     ? `All Branches (${venues.length})`
-    : activeVenue?.name ?? "Branch"
+    : activeVenue?.name ?? (isMultiBranch ? "Branch" : "Venue")
 
   const sectionMeta: Record<SettingsSection, { title: string; description: string }> = {
     general: {
       title: "General",
       description: isCombinedView
         ? `Summary across ${venues.length} accessible branches. Pick a single branch to edit defaults.`
-        : `Branch summary and defaults for ${branchLabel}.`,
+        : `${isMultiBranch ? "Branch" : "Venue"} summary and defaults for ${branchLabel}.`,
+    },
+    locations: {
+      title: "Locations",
+      description: isMultiBranch
+        ? `${venues.length} active branches under your account.`
+        : "1 active venue. Add another location whenever you expand.",
     },
     "out-of-service": {
       title: "Out-of-Service Policy",
@@ -131,12 +167,19 @@ export default function PartnerSettingsPage() {
       title: "Permissions",
       description: `Role and staff access configuration for ${branchLabel}.`,
     },
+    "audit-logs": {
+      title: "Audit Logs",
+      description: `Append-only activity history for ${branchLabel}.`,
+    },
   }
 
   const currentMeta = sectionMeta[activeSection]
 
   return (
     <div className="-m-4 flex min-h-[calc(100vh-4rem)] flex-col sm:-m-6 md:flex-row">
+      <Suspense fallback={null}>
+        <SettingsSectionQuerySync onSelect={setActiveSection} />
+      </Suspense>
       <nav
         aria-label="Settings navigation"
         className="w-full shrink-0 border-b border-border bg-card md:w-[220px] md:border-b-0 md:border-r"
@@ -194,7 +237,12 @@ export default function PartnerSettingsPage() {
       </nav>
 
       <div className="min-w-0 flex-1 bg-background p-5 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-3xl space-y-6">
+        <div
+          className={cn(
+            "mx-auto space-y-6",
+            activeSection === "audit-logs" ? "max-w-none" : "max-w-3xl",
+          )}
+        >
           <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h2 className="text-xl font-bold tracking-tight text-foreground">
@@ -270,14 +318,18 @@ export default function PartnerSettingsPage() {
             <div className="space-y-4">
               <div className="overflow-hidden rounded-xl border border-border bg-card">
                 <div className="border-b border-border px-5 py-3.5">
-                  <h3 className="text-sm font-semibold text-foreground">Branch Summary</h3>
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {isMultiBranch ? "Branch Summary" : "Venue Summary"}
+                  </h3>
                   <p className="text-xs text-muted-foreground">
                     Active venue profile and operational defaults.
                   </p>
                 </div>
                 <dl className="divide-y divide-border text-sm">
                   <div className="flex flex-col gap-1 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-                    <dt className="text-xs font-medium text-muted-foreground">Branch Name</dt>
+                    <dt className="text-xs font-medium text-muted-foreground">
+                      {isMultiBranch ? "Branch Name" : "Venue Name"}
+                    </dt>
                     <dd className="font-medium text-foreground">{activeVenue.name}</dd>
                   </div>
                   <div className="flex flex-col gap-1 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -330,14 +382,52 @@ export default function PartnerSettingsPage() {
 
               <div className="flex flex-wrap gap-2">
                 <Button asChild size="sm" variant="outline" className="border-border bg-card">
-                  <Link href="/partner/dashboard/venues">Edit Venue Details</Link>
+                  <Link href="/partner/dashboard/venues">
+                    {isMultiBranch ? "Edit Venue Details" : "Edit Venue"}
+                  </Link>
                 </Button>
                 <Button asChild size="sm" variant="outline" className="border-border bg-card">
-                  <Link href="/partner/dashboard/hours">Manage Operating Timings</Link>
+                  <Link href="/partner/dashboard/venues?tab=hours">Manage Operating Timings</Link>
                 </Button>
               </div>
             </div>
             )
+          ) : activeSection === "locations" ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-border bg-card p-5">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-foreground tabular-nums">
+                      Multiple Locations &mdash; Currently managing{" "}
+                      {isMultiBranch ? `${venues.length} branches` : "1 venue"}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {isMultiBranch
+                        ? "Manage each branch's details, timings, layout, and media independently."
+                        : "Add another location whenever you expand to unlock the location switcher and grid view automatically."}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button asChild size="sm" variant="outline" className="border-border bg-card">
+                      <Link href="/partner/dashboard/venues">
+                        {isMultiBranch ? "Manage Branches" : "Open Venue"}
+                      </Link>
+                    </Button>
+                    {isOwner ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={openNewLocationModal}
+                        className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+                      >
+                        <Plus className="size-3.5" />
+                        New Branch
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </div>
           ) : activeSection === "out-of-service" ? (
             isCombinedView || !activeVenue ? (
               <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -443,11 +533,16 @@ export default function PartnerSettingsPage() {
               </div>
 
               <p className="text-xs text-muted-foreground">
-                Saved per branch locally for immediate testing. Toggling a unit in Venue Layout
-                respects this policy and never auto-reverts a room back to Private Buyout.
+                {isMultiBranch
+                  ? "Saved per branch locally for immediate testing."
+                  : "Saved locally for immediate testing."}{" "}
+                Toggling a unit in Venue Layout respects this policy and never auto-reverts a room
+                back to Private Buyout.
               </p>
             </div>
             )
+          ) : activeSection === "audit-logs" ? (
+            <PartnerLogsPanel />
           ) : (
             <div className="rounded-xl border border-border bg-card px-6 py-14 text-center">
               <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[#a21c78]/10 text-[#a21c78] dark:bg-[#a21c78]/20 dark:text-[#F0ABDC]">

@@ -41,6 +41,7 @@ import {
 } from "@/components/partner/resource-layout-editor"
 import { HoldCountdown } from "@/components/booking/hold-countdown"
 import { SafepayCheckoutButton } from "@/components/booking/safepay-checkout-button"
+import { VenueReviewsSection } from "@/components/booking/venue-reviews-section"
 import { useAuth } from "@/components/auth/auth-provider"
 import {
   useHoldResourceTimeMutation,
@@ -734,6 +735,8 @@ export function VenueDetailPage({ slug }: { slug: string }) {
           </Card>
         </aside>
       </section>
+
+      <VenueReviewsSection venueId={venue.id} venueName={venue.name} />
 
       <Sheet
         open={selection !== null}

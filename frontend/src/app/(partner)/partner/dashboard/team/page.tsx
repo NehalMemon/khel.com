@@ -80,6 +80,7 @@ export default function PartnerTeamPage() {
     allBranches,
     activeVenue,
     isCombinedView,
+    isMultiBranch,
     isOwner,
     isLocalBranch,
     setSelectedBranchId,
@@ -475,50 +476,52 @@ export default function PartnerTeamPage() {
                     ))}
                   </div>
                 </div>
-                <div className="space-y-1.5">
-                  <Label>Branch Access Scope</Label>
-                  <Select
-                    value={inviteScope}
-                    onValueChange={(value) => {
-                      const nextScope = value as BranchAccessScope
-                      setInviteScope(nextScope)
-                      if (nextScope === "single" && venueId) {
-                        setInviteBranchIds([venueId])
-                      } else if (nextScope === "multi" && inviteBranchIds.length === 0 && venueId) {
-                        setInviteBranchIds([venueId])
-                      }
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="single">Single Branch ({activeVenue.name})</SelectItem>
-                      {!isRestrictedSingleBranch ? (
-                        <>
-                          <SelectItem value="multi">Multiple Branches</SelectItem>
-                          <SelectItem value="all">All Branches (Admin / Manager)</SelectItem>
-                        </>
-                      ) : null}
-                    </SelectContent>
-                  </Select>
-                  {inviteScope === "multi" ? (
-                    <div className="mt-2 grid gap-1.5 rounded-lg border border-border p-2.5">
-                      {allBranches.map((branch) => (
-                        <label
-                          key={branch.id}
-                          className="flex cursor-pointer items-center gap-2 text-xs"
-                        >
-                          <Checkbox
-                            checked={inviteBranchIds.includes(branch.id)}
-                            onCheckedChange={() => toggleInviteBranch(branch.id)}
-                          />
-                          <span>{branch.name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
+                {isMultiBranch ? (
+                  <div className="space-y-1.5">
+                    <Label>Branch Access Scope</Label>
+                    <Select
+                      value={inviteScope}
+                      onValueChange={(value) => {
+                        const nextScope = value as BranchAccessScope
+                        setInviteScope(nextScope)
+                        if (nextScope === "single" && venueId) {
+                          setInviteBranchIds([venueId])
+                        } else if (nextScope === "multi" && inviteBranchIds.length === 0 && venueId) {
+                          setInviteBranchIds([venueId])
+                        }
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="single">Single Branch ({activeVenue.name})</SelectItem>
+                        {!isRestrictedSingleBranch ? (
+                          <>
+                            <SelectItem value="multi">Multiple Branches</SelectItem>
+                            <SelectItem value="all">All Branches (Admin / Manager)</SelectItem>
+                          </>
+                        ) : null}
+                      </SelectContent>
+                    </Select>
+                    {inviteScope === "multi" ? (
+                      <div className="mt-2 grid gap-1.5 rounded-lg border border-border p-2.5">
+                        {allBranches.map((branch) => (
+                          <label
+                            key={branch.id}
+                            className="flex cursor-pointer items-center gap-2 text-xs"
+                          >
+                            <Checkbox
+                              checked={inviteBranchIds.includes(branch.id)}
+                              onCheckedChange={() => toggleInviteBranch(branch.id)}
+                            />
+                            <span>{branch.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 <DialogFooter>
                   <Button type="button" variant="outline" onClick={() => setRoleOpen(false)}>
                     Cancel
@@ -574,50 +577,52 @@ export default function PartnerTeamPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-1.5">
-                  <Label>Branch Access Scope</Label>
-                  <Select
-                    value={inviteScope}
-                    onValueChange={(value) => {
-                      const nextScope = value as BranchAccessScope
-                      setInviteScope(nextScope)
-                      if (nextScope === "single" && venueId) {
-                        setInviteBranchIds([venueId])
-                      } else if (nextScope === "multi" && inviteBranchIds.length === 0 && venueId) {
-                        setInviteBranchIds([venueId])
-                      }
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="single">Single Branch ({activeVenue.name})</SelectItem>
-                      {!isRestrictedSingleBranch ? (
-                        <>
-                          <SelectItem value="multi">Multiple Branches</SelectItem>
-                          <SelectItem value="all">All Branches (Admin / Manager)</SelectItem>
-                        </>
-                      ) : null}
-                    </SelectContent>
-                  </Select>
-                  {inviteScope === "multi" ? (
-                    <div className="mt-2 grid gap-1.5 rounded-lg border border-border p-2.5">
-                      {allBranches.map((branch) => (
-                        <label
-                          key={branch.id}
-                          className="flex cursor-pointer items-center gap-2 text-xs"
-                        >
-                          <Checkbox
-                            checked={inviteBranchIds.includes(branch.id)}
-                            onCheckedChange={() => toggleInviteBranch(branch.id)}
-                          />
-                          <span>{branch.name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
+                {isMultiBranch ? (
+                  <div className="space-y-1.5">
+                    <Label>Branch Access Scope</Label>
+                    <Select
+                      value={inviteScope}
+                      onValueChange={(value) => {
+                        const nextScope = value as BranchAccessScope
+                        setInviteScope(nextScope)
+                        if (nextScope === "single" && venueId) {
+                          setInviteBranchIds([venueId])
+                        } else if (nextScope === "multi" && inviteBranchIds.length === 0 && venueId) {
+                          setInviteBranchIds([venueId])
+                        }
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="single">Single Branch ({activeVenue.name})</SelectItem>
+                        {!isRestrictedSingleBranch ? (
+                          <>
+                            <SelectItem value="multi">Multiple Branches</SelectItem>
+                            <SelectItem value="all">All Branches (Admin / Manager)</SelectItem>
+                          </>
+                        ) : null}
+                      </SelectContent>
+                    </Select>
+                    {inviteScope === "multi" ? (
+                      <div className="mt-2 grid gap-1.5 rounded-lg border border-border p-2.5">
+                        {allBranches.map((branch) => (
+                          <label
+                            key={branch.id}
+                            className="flex cursor-pointer items-center gap-2 text-xs"
+                          >
+                            <Checkbox
+                              checked={inviteBranchIds.includes(branch.id)}
+                              onCheckedChange={() => toggleInviteBranch(branch.id)}
+                            />
+                            <span>{branch.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 <DialogFooter>
                   <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
                     Cancel
