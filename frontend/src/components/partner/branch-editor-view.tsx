@@ -17,6 +17,7 @@ import {
   LoaderCircle,
   LocateFixed,
   MapPin,
+  Newspaper,
   Pencil,
   Plus,
   Send,
@@ -46,6 +47,7 @@ import { BranchMediaManager } from "@/components/partner/branch-media-manager"
 import { BranchReadinessModal } from "@/components/partner/branch-readiness-modal"
 import PartnerHoursPanel from "@/components/partner/hours-panel"
 import PartnerPricingPanel from "@/components/partner/pricing-panel"
+import { PartnerFeedPanel } from "@/components/partner/partner-feed-panel"
 import { PartnerReviewsPanel } from "@/components/partner/partner-reviews-panel"
 import PartnerResourcesPanel from "@/components/partner/resources-panel"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
@@ -143,7 +145,7 @@ function isSectionDirty(section: EditorSection, draft: BranchDraft, base: Branch
   )
 }
 
-export type VenueWorkspaceTab = "details" | "hours" | "layout" | "pricing" | "reviews"
+export type VenueWorkspaceTab = "details" | "hours" | "layout" | "pricing" | "feed" | "reviews"
 
 const VENUE_TABS: ReadonlyArray<{
   id: VenueWorkspaceTab
@@ -154,6 +156,7 @@ const VENUE_TABS: ReadonlyArray<{
   { id: "hours", label: "Hours", icon: Clock },
   { id: "layout", label: "Layout", icon: Layers },
   { id: "pricing", label: "Pricing & Extras", icon: Tag },
+  { id: "feed", label: "Feed", icon: Newspaper },
   { id: "reviews", label: "Reviews", icon: Star },
 ]
 
@@ -167,6 +170,7 @@ function VenueTabQuerySync({ onSelect }: { onSelect: (tab: VenueWorkspaceTab) =>
       raw === "hours" ||
       raw === "layout" ||
       raw === "pricing" ||
+      raw === "feed" ||
       raw === "reviews"
     ) {
       onSelect(raw)
@@ -727,6 +731,13 @@ export function BranchEditorView({
         <PartnerResourcesPanel />
       ) : activeTab === "pricing" ? (
         <PartnerPricingPanel />
+      ) : activeTab === "feed" ? (
+        <PartnerFeedPanel
+          venueId={branch.id}
+          venueName={branch.name}
+          venueSlug={branch.slug}
+          venueAvatarUrl={branch.avatar_url ?? null}
+        />
       ) : activeTab === "reviews" ? (
         <PartnerReviewsPanel venueId={branch.id} venueName={branch.name} />
       ) : (

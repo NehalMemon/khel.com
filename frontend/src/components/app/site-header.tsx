@@ -14,6 +14,7 @@ import type { UserRole } from "@/lib/database.types"
 
 const links = [
   { href: "/", label: "Discover" },
+  { href: "/feed", label: "Live Feed" },
 ]
 
 /**
