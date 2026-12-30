@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 
+export const WALK_IN_GRACE_MINUTES = 10
+
 export type WalkInDuration = 30 | 60 | 90 | 120
 export type OccupancyStatus = "available" | "occupied"
 export type OccupancySource = "walk_in" | "reserved"
+export type WalkInLifecyclePhase = "available" | "active" | "grace" | "expired"
 
 export interface OccupancySession {
   branchId: string
@@ -21,7 +24,25 @@ export interface RemainingTimeInfo {
   minutesLeft: number
   isOverdue: boolean
   overdueMinutes: number
+  isInGrace: boolean
+  graceMinutesLeft: number
+  isExpired: boolean
+  phase: WalkInLifecyclePhase
   badgeLabel: string
+  graceLabel: string | null
+}
+
+export interface ReleasedWalkInInfo {
+  key: string
+  branchId: string
+  unitId: string
+  playerLabel: string
+}
+
+export interface SweepExpiredResult {
+  active: Record<string, OccupancySession>
+  releasedCount: number
+  releasedUnits: ReleasedWalkInInfo[]
 }
 
 const STORAGE_KEY = "khel:unit-occupancy:v1"
@@ -149,34 +170,117 @@ export function releaseUnit(branchId: string, unitId: string): void {
   writeOccupancyStore(next)
 }
 
+export function sweepExpiredWalkIns(
+  sessions: Record<string, OccupancySession>,
+  now: number | Date = Date.now(),
+): SweepExpiredResult {
+  const nowMs = typeof now === "number" ? now : now.getTime()
+  const graceMs = WALK_IN_GRACE_MINUTES * 60_000
+  const active: Record<string, OccupancySession> = {}
+  const releasedUnits: ReleasedWalkInInfo[] = []
+
+  for (const [key, session] of Object.entries(sessions)) {
+    if (!session || session.status !== "occupied") continue
+    const endMs = Date.parse(session.endsAt)
+    if (!Number.isFinite(endMs) || nowMs > endMs + graceMs) {
+      releasedUnits.push({
+        key,
+        branchId: session.branchId,
+        unitId: session.unitId,
+        playerLabel: session.playerLabel || "Walk-in",
+      })
+    } else {
+      active[key] = session
+    }
+  }
+
+  return {
+    active,
+    releasedCount: releasedUnits.length,
+    releasedUnits,
+  }
+}
+
 export function getRemainingMinutes(
   session: OccupancySession | null | undefined,
   now: number | Date = Date.now(),
 ): RemainingTimeInfo {
   if (!session || session.status !== "occupied") {
-    return { minutesLeft: 0, isOverdue: false, overdueMinutes: 0, badgeLabel: "Available" }
+    return {
+      minutesLeft: 0,
+      isOverdue: false,
+      overdueMinutes: 0,
+      isInGrace: false,
+      graceMinutesLeft: 0,
+      isExpired: false,
+      phase: "available",
+      badgeLabel: "Available",
+      graceLabel: null,
+    }
   }
   const nowMs = typeof now === "number" ? now : now.getTime()
   const endMs = Date.parse(session.endsAt)
+  const graceMs = WALK_IN_GRACE_MINUTES * 60_000
   if (!Number.isFinite(endMs)) {
-    return { minutesLeft: 0, isOverdue: true, overdueMinutes: 0, badgeLabel: "Overdue" }
+    return {
+      minutesLeft: 0,
+      isOverdue: true,
+      overdueMinutes: 0,
+      isInGrace: false,
+      graceMinutesLeft: 0,
+      isExpired: true,
+      phase: "expired",
+      badgeLabel: "Expired",
+      graceLabel: null,
+    }
   }
   const diffMs = endMs - nowMs
-  if (diffMs <= 0) {
-    const overdueMinutes = Math.max(0, Math.floor(Math.abs(diffMs) / 60_000))
+  if (diffMs < 0) {
+    const overdueMs = Math.abs(diffMs)
+    const graceEndMs = endMs + graceMs
+    if (nowMs > graceEndMs) {
+      const overdueMinutes = Math.max(1, Math.floor(overdueMs / 60_000))
+      return {
+        minutesLeft: 0,
+        isOverdue: true,
+        overdueMinutes,
+        isInGrace: false,
+        graceMinutesLeft: 0,
+        isExpired: true,
+        phase: "expired",
+        badgeLabel: "Expired",
+        graceLabel: null,
+      }
+    }
+    const overdueMinutes = Math.max(0, Math.floor(overdueMs / 60_000))
+    const graceRemainingMs = graceEndMs - nowMs
+    const graceMinutesLeft = Math.max(0, Math.ceil(graceRemainingMs / 60_000))
     return {
       minutesLeft: 0,
       isOverdue: true,
       overdueMinutes,
-      badgeLabel: overdueMinutes > 0 ? `Overdue ${overdueMinutes}m` : "Overdue",
+      isInGrace: true,
+      graceMinutesLeft,
+      isExpired: false,
+      phase: "grace",
+      badgeLabel: graceMinutesLeft > 0 ? `Grace: ${graceMinutesLeft}m left` : "Grace: <1m left",
+      graceLabel:
+        overdueMinutes > 0
+          ? `Overdue ${overdueMinutes}m · auto-releases in ${graceMinutesLeft}m`
+          : `Auto-releases in ${graceMinutesLeft}m`,
     }
   }
-  const minutesLeft = Math.max(1, Math.ceil(diffMs / 60_000))
+  const minutesLeft = diffMs === 0 ? 0 : Math.max(1, Math.ceil(diffMs / 60_000))
   return {
     minutesLeft,
     isOverdue: false,
     overdueMinutes: 0,
-    badgeLabel: `${minutesLeft}m left`,
+    isInGrace: false,
+    graceMinutesLeft: WALK_IN_GRACE_MINUTES,
+    isExpired: false,
+    phase: "active",
+    badgeLabel: minutesLeft > 0 ? `${minutesLeft}m left` : "Ending now",
+    graceLabel: null,
   }
 }
 
@@ -207,12 +311,44 @@ export function useOccupancyStore() {
     () => EMPTY_STORE,
   )
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
+  const [lastAutoRelease, setLastAutoRelease] = useState<ReleasedWalkInInfo[] | null>(null)
+
+  const runSweep = useCallback((tickMs: number) => {
+    const current = readOccupancyStore()
+    if (Object.keys(current).length === 0) return
+    const result = sweepExpiredWalkIns(current, tickMs)
+    if (result.releasedCount === 0) return
+    try {
+      writeOccupancyStore(result.active)
+    } catch {
+      cachedRaw = null
+      cachedStore = result.active
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(CHANGE_EVENT))
+      }
+    }
+    setLastAutoRelease(result.releasedUnits)
+  }, [])
 
   useEffect(() => {
+    const bootTimer = window.setTimeout(() => {
+      const tick = Date.now()
+      setNowMs(tick)
+      runSweep(tick)
+    }, 0)
     const id = window.setInterval(() => {
-      setNowMs(Date.now())
+      const tick = Date.now()
+      setNowMs(tick)
+      runSweep(tick)
     }, 30_000)
-    return () => window.clearInterval(id)
+    return () => {
+      window.clearTimeout(bootTimer)
+      window.clearInterval(id)
+    }
+  }, [runSweep])
+
+  const clearLastAutoRelease = useCallback(() => {
+    setLastAutoRelease(null)
   }, [])
 
   const start = useCallback(
@@ -247,9 +383,150 @@ export function useOccupancyStore() {
   return {
     sessions,
     nowMs,
+    lastAutoRelease,
+    clearLastAutoRelease,
     startWalkIn: start,
     startWalkInBatch: startBatch,
     extendWalkIn: extend,
     releaseUnit: release,
   }
+}
+
+export const EXTENSION_DURATIONS = [15, 30, 60] as const
+export type ExtensionDuration = (typeof EXTENSION_DURATIONS)[number]
+
+export interface UpcomingBookingRef {
+  id: string
+  venue_id: string
+  resource_id: string
+  status: string
+  start_time: string | null
+  end_time: string | null
+}
+
+export interface NextBookingInfo {
+  bookingId: string
+  startTime: string
+  endTime: string
+  startMs: number
+  isSoon: boolean
+  overlapsActive: boolean
+}
+
+function isBlockingBookingStatus(status: string): boolean {
+  return status === "confirmed" || status === "pending"
+}
+
+export function restoreOccupancySession(
+  branchId: string,
+  unitId: string,
+  snapshot: OccupancySession | null,
+): void {
+  const key = makeOccupancyKey(branchId, unitId)
+  const current = readOccupancyStore()
+  const next: Record<string, OccupancySession> = { ...current }
+  if (snapshot) {
+    next[key] = snapshot
+  } else {
+    delete next[key]
+  }
+  try {
+    writeOccupancyStore(next)
+  } catch {
+    cachedRaw = null
+    cachedStore = next
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(CHANGE_EVENT))
+    }
+  }
+}
+
+export function findNextBookingForResource(
+  bookings: readonly UpcomingBookingRef[],
+  venueId: string,
+  unitId: string,
+  parentRoomId: string | null,
+  activeSession: OccupancySession | null,
+  nowMs: number = Date.now(),
+): NextBookingInfo | null {
+  const targetIds = new Set<string>([unitId])
+  if (parentRoomId) targetIds.add(parentRoomId)
+
+  const activeEndMs =
+    activeSession && activeSession.status === "occupied"
+      ? Date.parse(activeSession.endsAt)
+      : Number.NaN
+
+  let earliest: NextBookingInfo | null = null
+  for (const booking of bookings) {
+    if (booking.venue_id !== venueId) continue
+    if (!targetIds.has(booking.resource_id)) continue
+    if (!isBlockingBookingStatus(booking.status)) continue
+    if (!booking.start_time || !booking.end_time) continue
+
+    const startMs = Date.parse(booking.start_time)
+    const endMs = Date.parse(booking.end_time)
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= nowMs) continue
+
+    if (earliest && startMs >= earliest.startMs) continue
+
+    const minutesUntilStart = (startMs - nowMs) / 60_000
+    const overlapsActive =
+      Number.isFinite(activeEndMs) && startMs < activeEndMs && endMs > nowMs
+
+    earliest = {
+      bookingId: booking.id,
+      startTime: booking.start_time,
+      endTime: booking.end_time,
+      startMs,
+      isSoon: overlapsActive || minutesUntilStart <= 30,
+      overlapsActive,
+    }
+  }
+
+  return earliest
+}
+
+export function findExtensionOverlapBooking(
+  bookings: readonly UpcomingBookingRef[],
+  venueId: string,
+  unitId: string,
+  parentRoomId: string | null,
+  currentEndsAtIso: string,
+  extraMinutes: number,
+  nowMs: number = Date.now(),
+): NextBookingInfo | null {
+  const currentEndMs = Date.parse(currentEndsAtIso)
+  const baseMs = Number.isFinite(currentEndMs) ? Math.max(nowMs, currentEndMs) : nowMs
+  const extendedEndMs = baseMs + Math.max(1, extraMinutes) * 60_000
+
+  const targetIds = new Set<string>([unitId])
+  if (parentRoomId) targetIds.add(parentRoomId)
+
+  let conflict: NextBookingInfo | null = null
+  for (const booking of bookings) {
+    if (booking.venue_id !== venueId) continue
+    if (!targetIds.has(booking.resource_id)) continue
+    if (!isBlockingBookingStatus(booking.status)) continue
+    if (!booking.start_time || !booking.end_time) continue
+
+    const startMs = Date.parse(booking.start_time)
+    const endMs = Date.parse(booking.end_time)
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue
+
+    if (startMs < extendedEndMs && endMs > nowMs) {
+      if (!conflict || startMs < conflict.startMs) {
+        conflict = {
+          bookingId: booking.id,
+          startTime: booking.start_time,
+          endTime: booking.end_time,
+          startMs,
+          isSoon: true,
+          overlapsActive: true,
+        }
+      }
+    }
+  }
+
+  return conflict
 }

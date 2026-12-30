@@ -761,6 +761,50 @@ export type Database = {
         }
         Relationships: []
       }
+      venue_reviews: {
+        Row: {
+          author_id: string
+          author_name: string
+          comment: string
+          created_at: string
+          id: string
+          rating: number
+          tags: string[]
+          updated_at: string
+          venue_id: string
+        }
+        Insert: {
+          author_id: string
+          author_name: string
+          comment: string
+          created_at?: string
+          id?: string
+          rating: number
+          tags?: string[]
+          updated_at?: string
+          venue_id: string
+        }
+        Update: {
+          author_id?: string
+          author_name?: string
+          comment?: string
+          created_at?: string
+          id?: string
+          rating?: number
+          tags?: string[]
+          updated_at?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_reviews_venue_id_fkey"
+            columns: ["venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       venue_roles: {
         Row: {
           created_at: string

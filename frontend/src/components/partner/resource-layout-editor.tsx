@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Grid3X3, Layers, LoaderCircle, Move, Plus, Save, Trash2 } from "lucide-react"
+import { AlertTriangle, Copy, Grid3X3, Layers, LoaderCircle, Move, Plus, Save, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { Json, ResourceRow } from "@/lib/database.types"
@@ -16,6 +16,7 @@ import {
   getRoomWideDiscountBadge,
   type PricingRuleRecord,
 } from "@/lib/partner-pricing"
+import type { RoomNameWarning } from "@/lib/partner-room-duplication"
 import { formatCurrency } from "@/lib/utils"
 
 export interface LayoutPosition {
@@ -35,6 +36,7 @@ export interface LayoutUpdateItem {
 const GRID_SIZE = 20
 const DEFAULT_CANVAS_WIDTH = 960
 const MIN_CANVAS_HEIGHT = 600
+const CANVAS_BOTTOM_MARGIN = GRID_SIZE * 2
 const DEFAULT_ROOM_W = 340
 const DEFAULT_ROOM_H = 240
 const DEFAULT_UNIT_W = 180
@@ -193,6 +195,7 @@ type DragState = {
 export function ResourceLayoutEditor({
   resources,
   pricingRules = [],
+  roomNameWarnings,
   branchId = null,
   occupancySessions = {},
   nowMs,
@@ -202,12 +205,14 @@ export function ResourceLayoutEditor({
   onSelectedIdChange,
   onSavePositions,
   onSelectResource,
+  onDuplicateRoom,
   onDeleteResource,
   onCreateRoom,
   onCreateUnit,
 }: {
   resources: ResourceRow[]
   pricingRules?: PricingRuleRecord[]
+  roomNameWarnings?: Map<string, RoomNameWarning>
   branchId?: string | null
   occupancySessions?: Record<string, OccupancySession>
   nowMs?: number
@@ -217,6 +222,7 @@ export function ResourceLayoutEditor({
   onSelectedIdChange?: (id: string | null) => void
   onSavePositions?: (updates: LayoutUpdateItem[]) => Promise<void>
   onSelectResource?: (resource: ResourceRow) => void
+  onDuplicateRoom?: (room: ResourceRow) => void
   onDeleteResource?: (resource: ResourceRow) => void
   onCreateRoom?: () => void
   onCreateUnit?: (parentId?: string, openBulk?: boolean) => void
@@ -336,18 +342,31 @@ export function ResourceLayoutEditor({
 
   const { effectiveCanvasWidth, effectiveCanvasHeight } = useMemo(() => {
     let maxRight = canvasWidth
-    let maxBottom = MIN_CANVAS_HEIGHT
+    let maxBottom = 0
     for (const r of [...rooms, ...standaloneUnits]) {
       const pos = positions[r.id]
       if (!pos) continue
-      maxRight = Math.max(maxRight, pos.x + pos.w + 80)
-      maxBottom = Math.max(maxBottom, pos.y + pos.h + 80)
+      const renderedW = r.is_zone ? clamp(pos.w, MIN_ROOM_W, MAX_ROOM_W) : pos.w
+      const renderedH = r.is_zone ? clamp(pos.h, MIN_ROOM_H, MAX_ROOM_H) : pos.h
+      maxRight = Math.max(maxRight, pos.x + renderedW + 80)
+      maxBottom = Math.max(maxBottom, pos.y + renderedH)
     }
+    const snappedBottom = Math.ceil(maxBottom / GRID_SIZE) * GRID_SIZE
     return {
       effectiveCanvasWidth: maxRight,
-      effectiveCanvasHeight: maxBottom,
+      effectiveCanvasHeight: Math.max(MIN_CANVAS_HEIGHT, snappedBottom + CANVAS_BOTTOM_MARGIN),
     }
   }, [rooms, standaloneUnits, positions, canvasWidth])
+
+  const warnedRooms = useMemo(() => {
+    if (!roomNameWarnings || roomNameWarnings.size === 0) return []
+    return rooms
+      .map((room) => {
+        const warning = roomNameWarnings.get(room.id)
+        return warning ? { room, warning } : null
+      })
+      .filter((entry): entry is { room: ResourceRow; warning: RoomNameWarning } => entry !== null)
+  }, [rooms, roomNameWarnings])
 
   function findHoveredRoom(clientX: number, clientY: number): string | null {
     for (const room of rooms) {
@@ -620,6 +639,41 @@ export function ResourceLayoutEditor({
         </div>
       ) : null}
 
+      {warnedRooms.length > 0 ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+        >
+          <AlertTriangle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span className="font-medium">
+            {warnedRooms.some((entry) => entry.warning.severity === "duplicate")
+              ? "Duplicate or similar room names:"
+              : "Similar room names detected:"}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {warnedRooms.map(({ room, warning }) => (
+              <button
+                key={room.id}
+                type="button"
+                title={warning.detailLabel}
+                onClick={() => {
+                  setSelectedId(room.id)
+                  onSelectResource?.(room)
+                }}
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                  warning.severity === "duplicate"
+                    ? "border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive/15"
+                    : "border-amber-500/50 bg-card text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                }`}
+              >
+                {room.name}
+                <span className="font-normal opacity-80">· {warning.badgeLabel}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       <div
         ref={containerRef}
         className="w-full max-w-none overflow-auto rounded-2xl border border-border bg-background p-2 sm:p-3"
@@ -650,6 +704,7 @@ export function ResourceLayoutEditor({
             const isDragging = activeDragId === room.id
             const isDropTarget = dropTargetRoomId === room.id
             const roomBadge = getRoomWideDiscountBadge(room, pricingRules)
+            const nameWarning = roomNameWarnings?.get(room.id) ?? null
 
             return (
               <div
@@ -726,9 +781,30 @@ export function ResourceLayoutEditor({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <Layers className="size-3.5 shrink-0 text-[#a21c78]" />
-                      <span className="truncate text-xs font-bold tracking-tight text-foreground">
+                      <span
+                        title={nameWarning ? nameWarning.detailLabel : room.name}
+                        className={`truncate text-xs font-bold tracking-tight ${
+                          nameWarning?.severity === "duplicate"
+                            ? "text-destructive"
+                            : nameWarning?.severity === "similar"
+                              ? "text-amber-700 dark:text-amber-400"
+                              : "text-foreground"
+                        }`}
+                      >
                         {room.name}
                       </span>
+                      {nameWarning ? (
+                        <span
+                          title={nameWarning.detailLabel}
+                          className={`inline-flex shrink-0 ${
+                            nameWarning.severity === "duplicate"
+                              ? "text-destructive"
+                              : "text-amber-600 dark:text-amber-400"
+                          }`}
+                        >
+                          <AlertTriangle className="size-3" />
+                        </span>
+                      ) : null}
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <Badge className="h-4 bg-muted px-1.5 text-[9px] font-medium text-foreground hover:bg-muted">
@@ -740,6 +816,18 @@ export function ResourceLayoutEditor({
                       >
                         {activeCount}/{children.length} active
                       </Badge>
+                      {nameWarning ? (
+                        <Badge
+                          title={nameWarning.detailLabel}
+                          className={`h-4 px-1.5 text-[9px] font-semibold ${
+                            nameWarning.severity === "duplicate"
+                              ? "bg-destructive/15 text-destructive hover:bg-destructive/15"
+                              : "bg-amber-500/20 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                          }`}
+                        >
+                          {nameWarning.badgeLabel}
+                        </Badge>
+                      ) : null}
                       {roomBadge ? (
                         <Badge
                           title={roomBadge.title}
@@ -751,6 +839,21 @@ export function ResourceLayoutEditor({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    {!readOnly && onDuplicateRoom ? (
+                      <button
+                        type="button"
+                        aria-label={`Duplicate ${room.name}`}
+                        title="Duplicate room"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onDuplicateRoom(room)
+                        }}
+                        className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-100 transition-colors hover:bg-[#a21c78]/10 hover:text-[#a21c78] focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                      >
+                        <Copy className="size-3.5" />
+                      </button>
+                    ) : null}
                     {!readOnly && onDeleteResource ? (
                       <button
                         type="button"

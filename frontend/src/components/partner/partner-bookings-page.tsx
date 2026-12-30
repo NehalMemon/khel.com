@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import {
   AlertTriangle,
   CalendarCheck2,
@@ -49,10 +50,15 @@ import {
 } from "@/hooks/use-partner-data"
 import { normalizeError, type AppError } from "@/lib/errors"
 import {
+  EXTENSION_DURATIONS,
+  findExtensionOverlapBooking,
+  findNextBookingForResource,
   formatEndsAtLabel,
   getRemainingMinutes,
   makeOccupancyKey,
+  restoreOccupancySession,
   useOccupancyStore,
+  type NextBookingInfo,
   type WalkInDuration,
 } from "@/lib/partner-occupancy"
 import type { ResourceRow } from "@/lib/database.types"
@@ -184,9 +190,37 @@ export function PartnerBookingsPage() {
   const noShowMutation = useMarkPartnerBookingNoShowMutation()
   const occupancy = useOccupancyStore()
 
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const endingSoonOnly = searchParams.get("filter") === "ending-soon"
+
   const [search, setSearch] = useState("")
   const [actionError, setActionError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [warningNotice, setWarningNotice] = useState<string | null>(null)
+
+  const { lastAutoRelease, clearLastAutoRelease } = occupancy
+
+  useEffect(() => {
+    if (!lastAutoRelease || lastAutoRelease.length === 0) return
+    const timer = window.setTimeout(() => {
+      if (lastAutoRelease.length === 1) {
+        const entry = lastAutoRelease[0]
+        const branch = venues.find((v) => v.id === entry.branchId)
+        const unitName = branch?.resources?.find((r) => r.id === entry.unitId)?.name
+        setNotice(
+          unitName
+            ? `${unitName} auto-released after 10m grace period.`
+            : "1 expired walk-in session auto-released after 10m grace period.",
+        )
+      } else {
+        setNotice(`${lastAutoRelease.length} expired walk-in sessions auto-released.`)
+      }
+      clearLastAutoRelease()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [lastAutoRelease, clearLastAutoRelease, venues])
 
   const [walkInOpen, setWalkInOpen] = useState(false)
   const [modalBranchId, setModalBranchId] = useState("")
@@ -198,6 +232,10 @@ export function PartnerBookingsPage() {
 
   const accessibleVenueIds = useMemo(() => new Set(venues.map((v) => v.id)), [venues])
   const venueNames = useMemo(() => new Map(venues.map((v) => [v.id, v.name])), [venues])
+  const allScopedBookings = useMemo(
+    () => (bookingsQuery.data ?? []).filter((b) => accessibleVenueIds.has(b.venue_id)),
+    [bookingsQuery.data, accessibleVenueIds],
+  )
 
   const scopedVenues = useMemo(
     () => (!isCombinedView && activeVenue ? [activeVenue] : venues),
@@ -211,12 +249,15 @@ export function PartnerBookingsPage() {
       branchName: string
       unitId: string
       unitName: string
+      parentRoomId: string | null
       roomName: string
       playerLabel: string
       startedAt: string
       endsAt: string
       remaining: ReturnType<typeof getRemainingMinutes>
       endingSoon: boolean
+      inGrace: boolean
+      nextBooking: NextBookingInfo | null
     }> = []
 
     for (const venue of scopedVenues) {
@@ -229,24 +270,64 @@ export function PartnerBookingsPage() {
         if (!session || session.status !== "occupied") continue
         const parentRoom = res.parent_id ? resMap.get(res.parent_id) : null
         const remaining = getRemainingMinutes(session, occupancy.nowMs)
+        if (remaining.isExpired) continue
+        const nextBooking = findNextBookingForResource(
+          allScopedBookings,
+          venue.id,
+          res.id,
+          res.parent_id ?? null,
+          session,
+          occupancy.nowMs,
+        )
         items.push({
           key,
           branchId: venue.id,
           branchName: venue.name,
           unitId: res.id,
           unitName: res.name,
+          parentRoomId: res.parent_id ?? null,
           roomName: parentRoom?.name ?? "Standalone",
           playerLabel: session.playerLabel || "Walk-in",
           startedAt: session.startedAt,
           endsAt: session.endsAt,
           remaining,
-          endingSoon: remaining.isOverdue || remaining.minutesLeft <= 10,
+          endingSoon: !remaining.isInGrace && remaining.minutesLeft <= 10,
+          inGrace: remaining.isInGrace,
+          nextBooking,
         })
       }
     }
 
     return items.sort((a, b) => Date.parse(a.endsAt) - Date.parse(b.endsAt))
-  }, [scopedVenues, occupancy.sessions, occupancy.nowMs])
+  }, [scopedVenues, occupancy.sessions, occupancy.nowMs, allScopedBookings])
+
+  const endingSoonCount = useMemo(
+    () => activeWalkIns.filter((item) => item.endingSoon).length,
+    [activeWalkIns],
+  )
+  const graceCount = useMemo(
+    () => activeWalkIns.filter((item) => item.inGrace).length,
+    [activeWalkIns],
+  )
+
+  const displayedWalkIns = useMemo(
+    () =>
+      endingSoonOnly
+        ? activeWalkIns.filter((item) => item.endingSoon || item.inGrace)
+        : activeWalkIns,
+    [activeWalkIns, endingSoonOnly],
+  )
+
+  function setEndingSoonFilter(next: boolean) {
+    const params = new URLSearchParams(searchParams.toString())
+    if (next) {
+      params.set("filter", "ending-soon")
+    } else {
+      params.delete("filter")
+    }
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
+  }
 
   const modalBranch = useMemo(
     () => venues.find((v) => v.id === modalBranchId) ?? activeVenue ?? venues[0] ?? null,
@@ -345,16 +426,60 @@ export function PartnerBookingsPage() {
     ]
   }, [modalBranch, modalRoomId, modalAvailableUnits, modalRooms])
 
+  function getAvailableUnitsForBranchRoom(
+    branch: (typeof venues)[number],
+    roomId: string,
+  ): ResourceRow[] {
+    const list = branch.resources ?? []
+    if (!roomId) return []
+    const parentRoom =
+      roomId === STANDALONE_ROOM_KEY ? null : (list.find((r) => r.id === roomId) ?? null)
+    const candidates =
+      roomId === STANDALONE_ROOM_KEY
+        ? list.filter((r) => !r.is_zone && !r.parent_id)
+        : list.filter((r) => !r.is_zone && r.parent_id === roomId)
+    return candidates.filter((u) => {
+      if (
+        u.operational_status === "maintenance" ||
+        parentRoom?.operational_status === "maintenance"
+      ) {
+        return false
+      }
+      const s = occupancy.sessions[makeOccupancyKey(branch.id, u.id)]
+      return !s || s.status !== "occupied"
+    })
+  }
+
+  function pickSmartRoomAndUnit(branch: (typeof venues)[number]): {
+    roomId: string
+    unitId: string
+  } {
+    const list = branch.resources ?? []
+    const rooms = list.filter((r) => r.is_zone)
+    const hasStandalone = list.some((r) => !r.is_zone && !r.parent_id)
+    const orderedRoomIds = [
+      ...rooms.map((r) => r.id),
+      ...(hasStandalone ? [STANDALONE_ROOM_KEY] : []),
+    ]
+
+    for (const candidateRoomId of orderedRoomIds) {
+      const available = getAvailableUnitsForBranchRoom(branch, candidateRoomId)
+      if (available.length > 0) {
+        return { roomId: candidateRoomId, unitId: available[0].id }
+      }
+    }
+
+    return { roomId: orderedRoomIds[0] ?? "", unitId: "" }
+  }
+
   function openWalkInModal() {
     setModalError(null)
     const targetBranch = activeVenue ?? venues[0] ?? null
     if (!targetBranch) return
     setModalBranchId(targetBranch.id)
-    const firstRoom = (targetBranch.resources ?? []).find((r) => r.is_zone)
-    const hasStandalone = (targetBranch.resources ?? []).some((r) => !r.is_zone && !r.parent_id)
-    const initialRoomId = firstRoom?.id ?? (hasStandalone ? STANDALONE_ROOM_KEY : "")
-    setModalRoomId(initialRoomId)
-    setModalUnitId("")
+    const smart = pickSmartRoomAndUnit(targetBranch)
+    setModalRoomId(smart.roomId)
+    setModalUnitId(smart.unitId)
     setModalDuration(60)
     setModalGuestNote("")
     setWalkInOpen(true)
@@ -506,6 +631,16 @@ export function PartnerBookingsPage() {
           onDismiss={() => setActionError(null)}
         />
       ) : null}
+      {warningNotice ? (
+        <Notice
+          tone="warning"
+          title="Booking overlap"
+          autoDismissMs={6000}
+          onDismiss={() => setWarningNotice(null)}
+        >
+          {warningNotice}
+        </Notice>
+      ) : null}
       {notice ? (
         <Notice
           tone="success"
@@ -524,15 +659,56 @@ export function PartnerBookingsPage() {
             <Clock className="size-4 text-[#a21c78]" />
             <CardTitle className="text-base">Active Walk-Ins</CardTitle>
             <Badge className="bg-[#a21c78]/12 text-[11px] font-semibold tabular-nums text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
-              {activeWalkIns.length}
+              {endingSoonOnly
+                ? `${displayedWalkIns.length} of ${activeWalkIns.length}`
+                : activeWalkIns.length}
             </Badge>
           </div>
-          {activeWalkIns.some((item) => item.endingSoon) ? (
-            <Badge className="bg-amber-500/15 text-[10px] font-semibold text-amber-700 hover:bg-amber-500/15 dark:text-amber-400">
-              <AlertTriangle className="mr-1 size-3" />
-              {activeWalkIns.filter((item) => item.endingSoon).length} ending soon
-            </Badge>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {graceCount > 0 ? (
+              <button
+                type="button"
+                aria-pressed={endingSoonOnly}
+                onClick={() => setEndingSoonFilter(!endingSoonOnly)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40",
+                  endingSoonOnly
+                    ? "bg-destructive text-white hover:bg-destructive/90"
+                    : "bg-destructive/15 text-destructive hover:bg-destructive/20",
+                )}
+              >
+                <AlertTriangle className="size-3" />
+                {graceCount} in grace
+              </button>
+            ) : null}
+            {endingSoonCount > 0 ? (
+              <button
+                type="button"
+                aria-pressed={endingSoonOnly}
+                onClick={() => setEndingSoonFilter(!endingSoonOnly)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40",
+                  endingSoonOnly
+                    ? "bg-amber-600 text-white hover:bg-amber-700"
+                    : "bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-400",
+                )}
+              >
+                <AlertTriangle className="size-3" />
+                {endingSoonCount} ending soon
+              </button>
+            ) : null}
+            {endingSoonOnly ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setEndingSoonFilter(false)}
+                className="border-border bg-background hover:border-[#a21c78] hover:text-[#a21c78]"
+              >
+                Show all
+              </Button>
+            ) : null}
+          </div>
         </CardHeader>
         <CardContent className="pt-4">
           {activeWalkIns.length === 0 ? (
@@ -540,9 +716,24 @@ export function PartnerBookingsPage() {
               No active walk-in sessions right now. Click <strong>+ Walk-In</strong> or mark any
               unit occupied from Venue → Layout.
             </p>
+          ) : displayedWalkIns.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-4 text-center">
+              <p className="text-xs text-muted-foreground">
+                No units with 10 min left or overdue right now.
+              </p>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setEndingSoonFilter(false)}
+                className="border-border bg-background hover:border-[#a21c78] hover:text-[#a21c78]"
+              >
+                Show all active walk-ins
+              </Button>
+            </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {activeWalkIns.map((item) => (
+              {displayedWalkIns.map((item) => (
                 <div
                   key={item.key}
                   className={cn(
@@ -578,40 +769,116 @@ export function PartnerBookingsPage() {
                     </Badge>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] tabular-nums text-muted-foreground">
-                      {formatEndsAtLabel(item.startedAt)} – {formatEndsAtLabel(item.endsAt)}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        className="border-border bg-card hover:border-[#a21c78] hover:text-[#a21c78]"
-                        onClick={() => {
-                          const updated = occupancy.extendWalkIn(item.branchId, item.unitId, 30)
-                          if (updated) {
-                            setNotice(
-                              `${item.unitName} extended by 30m until ${formatEndsAtLabel(updated.endsAt)}.`,
-                            )
-                          }
-                        }}
-                      >
-                        <Plus className="size-3" />
-                        +30m
-                      </Button>
+                  {item.inGrace && item.remaining.graceLabel ? (
+                    <div className="flex items-center gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] font-medium text-destructive">
+                      <Clock className="size-3 shrink-0" />
+                      <span className="truncate tabular-nums">{item.remaining.graceLabel}</span>
+                    </div>
+                  ) : null}
+
+                  {item.nextBooking ? (
+                    <div
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]",
+                        item.nextBooking.overlapsActive || item.nextBooking.isSoon
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                          : "border-border bg-card text-muted-foreground",
+                      )}
+                    >
+                      <AlertTriangle className="size-3 shrink-0" />
+                      <span className="truncate tabular-nums">
+                        {item.nextBooking.overlapsActive
+                          ? `Overlaps booking at ${formatEndsAtLabel(item.nextBooking.startTime)}`
+                          : `Next up: ${formatEndsAtLabel(item.nextBooking.startTime)}`}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] tabular-nums text-muted-foreground">
+                        {formatEndsAtLabel(item.startedAt)} – {formatEndsAtLabel(item.endsAt)}
+                      </span>
                       <Button
                         type="button"
                         size="xs"
                         className="bg-foreground text-background hover:bg-foreground/90"
                         onClick={() => {
-                          occupancy.releaseUnit(item.branchId, item.unitId)
-                          setNotice(`${item.unitName} is now available.`)
+                          const snapshot = occupancy.sessions[item.key] ?? null
+                          setActionError(null)
+                          try {
+                            occupancy.releaseUnit(item.branchId, item.unitId)
+                            setWarningNotice(null)
+                            setNotice(`${item.unitName} ended and is now available.`)
+                          } catch (err) {
+                            restoreOccupancySession(item.branchId, item.unitId, snapshot)
+                            setActionError(
+                              normalizeError(err, {
+                                source: "ui",
+                                operation: "end_walk_in_session",
+                              }),
+                            )
+                          }
                         }}
                       >
                         <RotateCcw className="size-3" />
-                        Free Up
+                        End Session
                       </Button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {EXTENSION_DURATIONS.map((mins) => (
+                        <Button
+                          key={mins}
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          className="flex-1 border-border bg-card tabular-nums hover:border-[#a21c78] hover:text-[#a21c78]"
+                          onClick={() => {
+                            const snapshot = occupancy.sessions[item.key] ?? null
+                            const overlap = findExtensionOverlapBooking(
+                              allScopedBookings,
+                              item.branchId,
+                              item.unitId,
+                              item.parentRoomId,
+                              item.endsAt,
+                              mins,
+                              occupancy.nowMs,
+                            )
+                            setActionError(null)
+                            try {
+                              const updated = occupancy.extendWalkIn(
+                                item.branchId,
+                                item.unitId,
+                                mins,
+                              )
+                              if (updated) {
+                                setNotice(
+                                  `${item.unitName} extended by ${mins}m until ${formatEndsAtLabel(updated.endsAt)}.`,
+                                )
+                                if (overlap) {
+                                  setWarningNotice(
+                                    `${item.unitName} now overlaps an upcoming booking starting at ${formatEndsAtLabel(overlap.startTime)}.`,
+                                  )
+                                } else {
+                                  setWarningNotice(null)
+                                }
+                              }
+                            } catch (err) {
+                              restoreOccupancySession(item.branchId, item.unitId, snapshot)
+                              setActionError(
+                                normalizeError(err, {
+                                  source: "ui",
+                                  operation: "extend_walk_in_session",
+                                }),
+                              )
+                            }
+                          }}
+                        >
+                          <Plus className="size-3" />
+                          {mins}m
+                        </Button>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -784,12 +1051,14 @@ export function PartnerBookingsPage() {
                   onChange={(nextId) => {
                     setModalBranchId(nextId)
                     const nextBranch = venues.find((v) => v.id === nextId)
-                    const firstRoom = (nextBranch?.resources ?? []).find((r) => r.is_zone)
-                    const hasStandalone = (nextBranch?.resources ?? []).some(
-                      (r) => !r.is_zone && !r.parent_id,
-                    )
-                    setModalRoomId(firstRoom?.id ?? (hasStandalone ? STANDALONE_ROOM_KEY : ""))
-                    setModalUnitId("")
+                    if (!nextBranch) {
+                      setModalRoomId("")
+                      setModalUnitId("")
+                      return
+                    }
+                    const smart = pickSmartRoomAndUnit(nextBranch)
+                    setModalRoomId(smart.roomId)
+                    setModalUnitId(smart.unitId)
                   }}
                 />
               </div>
@@ -807,7 +1076,12 @@ export function PartnerBookingsPage() {
                   options={modalRoomOptions}
                   onChange={(nextRoomId) => {
                     setModalRoomId(nextRoomId)
-                    setModalUnitId("")
+                    if (!modalBranch) {
+                      setModalUnitId("")
+                      return
+                    }
+                    const available = getAvailableUnitsForBranchRoom(modalBranch, nextRoomId)
+                    setModalUnitId(available[0]?.id ?? "")
                   }}
                 />
               </div>
@@ -818,9 +1092,15 @@ export function PartnerBookingsPage() {
                 <ModalDropdown
                   id="walkin-unit"
                   value={modalUnitId}
-                  placeholder={modalRoomId ? "Select unit" : "Pick room first"}
+                  placeholder={
+                    !modalRoomId
+                      ? "Pick room first"
+                      : modalAvailableUnits.length === 0
+                        ? "No units available"
+                        : "Select unit"
+                  }
                   options={modalAvailableUnitOptions}
-                  disabled={!modalRoomId}
+                  disabled={!modalRoomId || modalAvailableUnits.length === 0}
                   onChange={setModalUnitId}
                 />
               </div>
@@ -871,8 +1151,9 @@ export function PartnerBookingsPage() {
             </Button>
             <Button
               type="button"
+              disabled={!modalRoomId || !modalUnitId || modalAvailableUnits.length === 0}
               onClick={handleConfirmWalkIn}
-              className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+              className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90 disabled:opacity-50"
             >
               <Play className="size-3.5" />
               Mark Occupied

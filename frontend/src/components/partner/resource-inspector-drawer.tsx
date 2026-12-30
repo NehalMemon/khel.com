@@ -3,7 +3,9 @@
 import Link from "next/link"
 import { useState } from "react"
 import {
+  AlertTriangle,
   Clock,
+  Copy,
   CopyPlus,
   ExternalLink,
   PackagePlus,
@@ -29,8 +31,10 @@ import {
 } from "@/components/ui/select"
 import type { Json, ResourceRow } from "@/lib/database.types"
 import {
+  EXTENSION_DURATIONS,
   formatEndsAtLabel,
   getRemainingMinutes,
+  type NextBookingInfo,
   type OccupancySession,
   type WalkInDuration,
 } from "@/lib/partner-occupancy"
@@ -43,6 +47,7 @@ import {
   type PricingRuleRecord,
 } from "@/lib/partner-pricing"
 import type { VenueExtraWithResources } from "@/lib/queries/partner"
+import type { RoomNameWarning } from "@/lib/partner-room-duplication"
 import { cn, formatCurrency } from "@/lib/utils"
 
 export type RoomBookingMode = "open_lobby" | "hybrid" | "bundle_only"
@@ -83,8 +88,10 @@ export interface ResourceInspectorDrawerProps {
   childrenByRoom: Map<string, ResourceRow[]>
   effectiveParentId: string | null
   pricingRules?: PricingRuleRecord[]
+  roomNameWarning?: RoomNameWarning | null
   extras?: VenueExtraWithResources[]
   occupancySession?: OccupancySession | null
+  nextBooking?: NextBookingInfo | null
   nowMs?: number
   onStartWalkIn?: (unit: ResourceRow, durationMinutes: WalkInDuration, playerLabel?: string) => void
   onExtendWalkIn?: (unit: ResourceRow, extraMinutes: number) => void
@@ -93,6 +100,7 @@ export interface ResourceInspectorDrawerProps {
   onSelectResourceId: (id: string) => void
   onAssignParent?: (unitId: string, nextRoomId: string | null) => void
   onCreateUnit?: (parentId?: string, openBulk?: boolean) => void
+  onDuplicateRoom?: (room: ResourceRow) => void
   onEditResource?: (resource: ResourceRow) => void
   onToggleMaintenance?: (resource: ResourceRow) => void
   onDeleteResource?: (resource: ResourceRow) => void
@@ -106,8 +114,10 @@ export function ResourceInspectorDrawer({
   childrenByRoom,
   effectiveParentId,
   pricingRules = [],
+  roomNameWarning = null,
   extras = [],
   occupancySession = null,
+  nextBooking = null,
   nowMs,
   onStartWalkIn,
   onExtendWalkIn,
@@ -116,6 +126,7 @@ export function ResourceInspectorDrawer({
   onSelectResourceId,
   onAssignParent,
   onCreateUnit,
+  onDuplicateRoom,
   onEditResource,
   onToggleMaintenance,
   onDeleteResource,
@@ -177,7 +188,18 @@ export function ResourceInspectorDrawer({
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             {selectedResource.is_zone ? "Room Inspector" : "Unit / Court Inspector"}
           </p>
-          <h2 className="mt-0.5 truncate text-base font-bold">{selectedResource.name}</h2>
+          <h2
+            className={cn(
+              "mt-0.5 truncate text-base font-bold",
+              selectedResource.is_zone && roomNameWarning?.severity === "duplicate"
+                ? "text-destructive"
+                : selectedResource.is_zone && roomNameWarning?.severity === "similar"
+                  ? "text-amber-700 dark:text-amber-400"
+                  : undefined,
+            )}
+          >
+            {selectedResource.name}
+          </h2>
         </div>
         <button
           type="button"
@@ -188,6 +210,34 @@ export function ResourceInspectorDrawer({
           <X className="size-4" />
         </button>
       </div>
+
+      {selectedResource.is_zone && roomNameWarning ? (
+        <div
+          className={cn(
+            "mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-[11px]",
+            roomNameWarning.severity === "duplicate"
+              ? "border-destructive/40 bg-destructive/10 text-destructive"
+              : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+          )}
+        >
+          <div className="flex items-start gap-1.5 min-w-0">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            <div className="min-w-0">
+              <p className="font-semibold">{roomNameWarning.badgeLabel}</p>
+              <p className="opacity-90">{roomNameWarning.detailLabel}</p>
+            </div>
+          </div>
+          {onEditResource ? (
+            <button
+              type="button"
+              onClick={() => onEditResource(selectedResource)}
+              className="shrink-0 rounded-md border border-current/25 px-2 py-0.5 text-[10px] font-semibold hover:bg-current/10"
+            >
+              Rename
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {selectedResource.is_zone ? (
         <div className="mt-4 space-y-4 text-xs">
@@ -387,6 +437,19 @@ export function ResourceInspectorDrawer({
           </div>
 
           <div className="flex flex-wrap gap-2 border-t border-border/70 pt-3">
+            {onDuplicateRoom ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                title="Duplicate room"
+                className="w-full border-[#a21c78]/35 text-[#a21c78] hover:border-[#a21c78] hover:bg-[#a21c78]/10 hover:text-[#a21c78] dark:text-[#F0ABDC]"
+                onClick={() => onDuplicateRoom(selectedResource)}
+              >
+                <Copy className="size-3.5" />
+                Duplicate Room
+              </Button>
+            ) : null}
             {onEditResource ? (
               <Button
                 type="button"
@@ -471,28 +534,58 @@ export function ResourceInspectorDrawer({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                {remaining.isInGrace && remaining.graceLabel ? (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] font-medium text-destructive">
+                    <Clock className="size-3.5 shrink-0" />
+                    <span className="tabular-nums">{remaining.graceLabel}</span>
+                  </div>
+                ) : null}
+
+                {nextBooking ? (
+                  <div
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px]",
+                      nextBooking.overlapsActive || nextBooking.isSoon
+                        ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                        : "border-border bg-background text-muted-foreground",
+                    )}
+                  >
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      {nextBooking.overlapsActive
+                        ? `Overlaps booking at ${formatEndsAtLabel(nextBooking.startTime)}`
+                        : `Next up: ${formatEndsAtLabel(nextBooking.startTime)}`}
+                    </span>
+                  </div>
+                ) : null}
+
+                <div className="space-y-2">
                   {onExtendWalkIn ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onExtendWalkIn(selectedResource, 30)}
-                      className="h-8 border-border bg-card text-xs font-semibold hover:border-[#a21c78] hover:text-[#a21c78]"
-                    >
-                      <Plus className="size-3.5" />
-                      +30m
-                    </Button>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {EXTENSION_DURATIONS.map((mins) => (
+                        <Button
+                          key={mins}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onExtendWalkIn(selectedResource, mins)}
+                          className="h-8 border-border bg-card px-2 text-xs font-semibold tabular-nums hover:border-[#a21c78] hover:text-[#a21c78]"
+                        >
+                          <Plus className="size-3" />
+                          {mins}m
+                        </Button>
+                      ))}
+                    </div>
                   ) : null}
                   {onReleaseUnit ? (
                     <Button
                       type="button"
                       size="sm"
                       onClick={() => onReleaseUnit(selectedResource)}
-                      className="h-8 bg-foreground text-xs font-semibold text-background hover:bg-foreground/90"
+                      className="h-8 w-full bg-foreground text-xs font-semibold text-background hover:bg-foreground/90"
                     >
                       <RotateCcw className="size-3.5" />
-                      Free Up
+                      End Session
                     </Button>
                   ) : null}
                 </div>
@@ -697,6 +790,19 @@ export function ResourceInspectorDrawer({
           ) : null}
 
           <div className="flex flex-wrap gap-2 border-t border-border/70 pt-3">
+            {onDuplicateRoom ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                title="Duplicate room"
+                className="w-full border-[#a21c78]/35 text-[#a21c78] hover:border-[#a21c78] hover:bg-[#a21c78]/10 hover:text-[#a21c78] dark:text-[#F0ABDC]"
+                onClick={() => onDuplicateRoom(selectedResource)}
+              >
+                <Copy className="size-3.5" />
+                Duplicate Room
+              </Button>
+            ) : null}
             {onEditResource ? (
               <Button
                 type="button"

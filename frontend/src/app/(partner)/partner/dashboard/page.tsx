@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useMemo, useState, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { format, startOfDay, endOfDay, subDays } from "date-fns"
 import type { DateRange } from "react-day-picker"
 import {
@@ -51,6 +51,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CardErrorBoundary } from "@/components/app/card-error-boundary"
 import { ErrorAlert } from "@/components/app/error-alert"
+import { Notice } from "@/components/app/notice"
 import { BranchSelector } from "@/components/partner/branch-selector"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { useVenueAnalytics } from "@/hooks/use-partner-data"
@@ -119,11 +120,62 @@ export default function PartnerDashboardOverviewPage() {
   const occupancy = useOccupancyStore()
   const [promptDismissedMap, setPromptDismissedMap] = useState<Record<string, boolean>>({})
   const [checklistDismissedMap, setChecklistDismissedMap] = useState<Record<string, boolean>>({})
+  const [checklistNotice, setChecklistNotice] = useState<string | null>(null)
+  const autoDismissedVenuesRef = useRef<Set<string>>(new Set())
   const [preset, setPreset] = useState<PresetRange>("30d")
   const [customRange, setCustomRange] = useState<DateRange | undefined>(() => {
     const { from, to } = getPresetBounds("30d")
     return { from, to }
   })
+
+  const activeChecklistComplete = useMemo(() => {
+    if (!activeVenue) return false
+    const typed = activeVenue as typeof activeVenue & { banner_url?: string | null }
+    const hasPhoto =
+      Boolean(typed.banner_url) ||
+      Boolean(
+        activeVenue.amenities &&
+          typeof activeVenue.amenities === "object" &&
+          !Array.isArray(activeVenue.amenities) &&
+          Array.isArray((activeVenue.amenities as Record<string, unknown>).images) &&
+          ((activeVenue.amenities as Record<string, unknown>).images as unknown[]).length > 0,
+      )
+    const hasHours = Boolean(
+      activeVenue.operating_hours &&
+        typeof activeVenue.operating_hours === "object" &&
+        !Array.isArray(activeVenue.operating_hours) &&
+        Object.values(activeVenue.operating_hours as Record<string, unknown>).some(Boolean),
+    )
+    const hasLayout =
+      (activeVenue.resources ?? []).some((r) => r.is_zone) &&
+      (activeVenue.resources ?? []).some((r) => !r.is_zone)
+    return hasPhoto && hasHours && hasLayout
+  }, [activeVenue])
+
+  useEffect(() => {
+    if (!isHydrated || !activeVenue || isCombinedView || !activeChecklistComplete) return
+    const key = `khel:setup-checklist-dismissed:${activeVenue.id}`
+    if (autoDismissedVenuesRef.current.has(activeVenue.id)) return
+    let alreadyDismissed = false
+    try {
+      alreadyDismissed = window.localStorage.getItem(key) === "1"
+    } catch {
+      alreadyDismissed = false
+    }
+    if (alreadyDismissed) return
+
+    autoDismissedVenuesRef.current.add(activeVenue.id)
+    try {
+      window.localStorage.setItem(key, "1")
+    } catch {
+      // Ignore storage errors.
+    }
+    const timer = window.setTimeout(() => {
+      setChecklistDismissedMap((prev) => ({ ...prev, [activeVenue.id]: true }))
+      setChecklistNotice("Quick-Start Checklist complete.")
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [isHydrated, activeVenue, isCombinedView, activeChecklistComplete])
 
   const { startTs, endTs, rangeLabel } = useMemo(() => {
     if (preset === "custom" && customRange?.from) {
@@ -223,26 +275,45 @@ export default function PartnerDashboardOverviewPage() {
 
           <div className="h-8 w-px bg-border hidden sm:block" />
 
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`flex size-9 items-center justify-center rounded-xl ${
-                liveOccupancyStats.endingSoon > 0
-                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                  : "bg-muted text-muted-foreground"
-              }`}
+          {liveOccupancyStats.endingSoon > 0 ? (
+            <Link
+              href="/partner/dashboard/bookings?filter=ending-soon#active-walk-ins"
+              role="button"
+              aria-label={`View ${liveOccupancyStats.endingSoon} ending soon ${liveOccupancyStats.endingSoon === 1 ? "unit" : "units"} (10 min left or overdue)`}
+              className="group -m-1.5 flex cursor-pointer items-center gap-2.5 rounded-xl p-1.5 transition-colors hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40"
             >
-              <AlertTriangle className="size-4" />
-            </span>
-            <div>
-              <p className="text-[11px] font-medium text-muted-foreground">Ending Soon</p>
-              <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
-                {liveOccupancyStats.endingSoon}
-                <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                  &le;10m or overdue
-                </span>
-              </p>
+              <span className="flex size-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 transition-colors group-hover:bg-amber-500/20 dark:text-amber-400">
+                <AlertTriangle className="size-4" />
+              </span>
+              <div>
+                <p className="text-[11px] font-medium text-muted-foreground transition-colors group-hover:text-amber-700 dark:group-hover:text-amber-300">
+                  Ending Soon
+                </p>
+                <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
+                  {liveOccupancyStats.endingSoon}
+                  <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    10 min left or overdue
+                  </span>
+                </p>
+              </div>
+              <ArrowRight className="ml-0.5 size-3.5 text-amber-600/70 transition-transform group-hover:translate-x-0.5 group-hover:text-amber-700 dark:text-amber-400/80 dark:group-hover:text-amber-300" />
+            </Link>
+          ) : (
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                <AlertTriangle className="size-4" />
+              </span>
+              <div>
+                <p className="text-[11px] font-medium text-muted-foreground">Ending Soon</p>
+                <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
+                  0
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                    All clear
+                  </span>
+                </p>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         <Button
@@ -495,7 +566,7 @@ export default function PartnerDashboardOverviewPage() {
   ]
   const completedChecklistCount = checklistItems.filter((item) => item.done).length
   const showMultiPrompt = !isMultiBranch && !isPromptDismissed
-  const showChecklist = !isChecklistDismissed
+  const showChecklist = !isChecklistDismissed && completedChecklistCount < checklistItems.length
 
   return (
     <div className="space-y-6">
@@ -552,14 +623,25 @@ export default function PartnerDashboardOverviewPage() {
         </div>
       </div>
 
+      {checklistNotice ? (
+        <Notice
+          tone="success"
+          title="All set"
+          autoDismissMs={5000}
+          onDismiss={() => setChecklistNotice(null)}
+        >
+          {checklistNotice}
+        </Notice>
+      ) : null}
+
       {liveOccupancyBanner}
 
       {showChecklist || showMultiPrompt ? (
         <div
           className={
             showChecklist && showMultiPrompt
-              ? "grid grid-cols-1 gap-4 lg:grid-cols-12"
-              : "grid grid-cols-1 gap-4"
+              ? "grid grid-cols-1 items-start gap-4 lg:grid-cols-12"
+              : "grid grid-cols-1 items-start gap-4"
           }
         >
           {showChecklist ? (
@@ -641,11 +723,11 @@ export default function PartnerDashboardOverviewPage() {
             <Card
               className={
                 showChecklist
-                  ? "flex flex-col border-[#a21c78]/25 bg-[#a21c78]/[0.04] text-foreground dark:bg-[#a21c78]/[0.09] lg:col-span-5"
-                  : "flex max-w-md flex-col border-[#a21c78]/25 bg-[#a21c78]/[0.04] text-foreground dark:bg-[#a21c78]/[0.09]"
+                  ? "self-start border-[#a21c78]/25 bg-[#a21c78]/[0.04] text-foreground dark:bg-[#a21c78]/[0.09] lg:col-span-5"
+                  : "max-w-md self-start border-[#a21c78]/25 bg-[#a21c78]/[0.04] text-foreground dark:bg-[#a21c78]/[0.09]"
               }
             >
-              <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+              <CardContent className="flex flex-col gap-3.5 p-5">
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-2.5">

@@ -3,8 +3,10 @@
 import Link from "next/link"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
+  Copy,
   CopyPlus,
   Gamepad2,
   Layers,
@@ -42,8 +44,11 @@ import {
   readRoomBookingMode,
   type RoomBookingMode,
 } from "@/components/partner/resource-inspector-drawer"
+import { DuplicateRoomModal } from "@/components/partner/duplicate-room-modal"
 import {
   ResourceLayoutEditor,
+  parseLayoutPosition,
+  type LayoutPosition,
   type LayoutUpdateItem,
 } from "@/components/partner/resource-layout-editor"
 import { Input } from "@/components/ui/input"
@@ -63,15 +68,20 @@ import { useVenuePermissions } from "@/components/partner/venue-permissions-prov
 import {
   useCreateResourceMutation,
   useDeleteResourceMutation,
+  useSaveVenueExtraMutation,
+  useUpcomingVenueBookings,
   useUpdateResourceMutation,
   useVenueExtras,
 } from "@/hooks/use-partner-data"
 import type { Json, ResourceRow } from "@/lib/database.types"
 import { AppError, normalizeError } from "@/lib/errors"
 import {
+  findExtensionOverlapBooking,
+  findNextBookingForResource,
   formatEndsAtLabel,
   getRemainingMinutes,
   makeOccupancyKey,
+  restoreOccupancySession,
   useOccupancyStore,
   type WalkInDuration,
 } from "@/lib/partner-occupancy"
@@ -80,7 +90,21 @@ import {
   getEffectiveUnitPrice,
   getRoomWideDiscountBadge,
   readAllPricingRules,
+  readExtraConfigs,
+  readPricingRulesFromResource,
+  readPricingTemplates,
+  writeExtraConfigs,
+  writePricingTemplates,
 } from "@/lib/partner-pricing"
+import {
+  appendClonesToPricingTemplates,
+  buildCleanClonedMetadata,
+  buildClonedPricingRulesForResource,
+  computeClonedExtraMounts,
+  detectRoomNameWarnings,
+  findDuplicateRoomSlot,
+  type RoomCloneMapping,
+} from "@/lib/partner-room-duplication"
 import { readVenueSettings } from "@/lib/partner-settings"
 import { formatCurrency } from "@/lib/utils"
 
@@ -159,9 +183,17 @@ export default function PartnerResourcesPage() {
   const createMutation = useCreateResourceMutation()
   const updateMutation = useUpdateResourceMutation()
   const deleteMutation = useDeleteResourceMutation()
+  const saveExtraMutation = useSaveVenueExtraMutation()
   const occupancy = useOccupancyStore()
   const extrasQuery = useVenueExtras(
     !isCombinedView && activeVenue && !isLocalBranch(activeVenue.id) ? activeVenue.id : null,
+  )
+  const upcomingBookingsQuery = useUpcomingVenueBookings(
+    !isCombinedView && activeVenue && !isLocalBranch(activeVenue.id) ? activeVenue.id : null,
+  )
+  const upcomingBookings = useMemo(
+    () => upcomingBookingsQuery.data ?? [],
+    [upcomingBookingsQuery.data],
   )
 
   const canManage = can("manage_zones")
@@ -246,10 +278,33 @@ export default function PartnerResourcesPage() {
   const [maintTarget, setMaintTarget] = useState<ResourceRow | null>(null)
   const [maintReason, setMaintReason] = useState("")
   const [deleteTarget, setDeleteTarget] = useState<ResourceRow | null>(null)
+  const [duplicateTarget, setDuplicateTarget] = useState<ResourceRow | null>(null)
+  const [duplicatingRoom, setDuplicatingRoom] = useState(false)
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false)
   const [saveConfirmApplyAll, setSaveConfirmApplyAll] = useState(false)
   const [error, setError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [warningNotice, setWarningNotice] = useState<string | null>(null)
+  const { lastAutoRelease, clearLastAutoRelease } = occupancy
+
+  useEffect(() => {
+    if (!lastAutoRelease || lastAutoRelease.length === 0) return
+    const timer = window.setTimeout(() => {
+      if (lastAutoRelease.length === 1) {
+        const entry = lastAutoRelease[0]
+        const unitName = activeVenue?.resources?.find((r) => r.id === entry.unitId)?.name
+        setNotice(
+          unitName
+            ? `${unitName} auto-released after 10m grace period.`
+            : "1 expired walk-in session auto-released after 10m grace period.",
+        )
+      } else {
+        setNotice(`${lastAutoRelease.length} expired walk-in sessions auto-released.`)
+      }
+      clearLastAutoRelease()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [lastAutoRelease, clearLastAutoRelease, activeVenue])
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [initialSnapshot, setInitialSnapshot] = useState("")
 
@@ -296,7 +351,7 @@ export default function PartnerResourcesPage() {
 
   const resources = useMemo(() => activeVenue?.resources ?? [], [activeVenue])
   const allPricingRules = useMemo(() => readAllPricingRules(resources), [resources])
-  const branchExtras = extrasQuery.data ?? []
+  const branchExtras = useMemo(() => extrasQuery.data ?? [], [extrasQuery.data])
 
   const resourceById = useMemo(() => {
     const map = new Map<string, ResourceRow>()
@@ -325,11 +380,11 @@ export default function PartnerResourcesPage() {
     if (!selectedResourceId) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
-      if (modalOpen || maintTarget !== null || deleteTarget !== null) return
+      if (modalOpen || maintTarget !== null || deleteTarget !== null || duplicateTarget !== null) return
       setSelectedResourceId(null)
     }
     const handlePointerDown = (event: PointerEvent) => {
-      if (modalOpen || maintTarget !== null || deleteTarget !== null) return
+      if (modalOpen || maintTarget !== null || deleteTarget !== null || duplicateTarget !== null) return
       const target = event.target
       if (!(target instanceof Element)) return
       if (
@@ -347,7 +402,7 @@ export default function PartnerResourcesPage() {
       window.removeEventListener("keydown", handleKeyDown)
       document.removeEventListener("pointerdown", handlePointerDown)
     }
-  }, [selectedResourceId, modalOpen, maintTarget, deleteTarget])
+  }, [selectedResourceId, modalOpen, maintTarget, deleteTarget, duplicateTarget])
 
   const { zones, standaloneUnits, childrenByZone } = useMemo(() => {
     const z: ResourceRow[] = []
@@ -369,6 +424,32 @@ export default function PartnerResourcesPage() {
   }, [resources])
 
   const bulkPreview = useMemo(() => buildBulkUnitNames(bulk), [bulk])
+  const roomNameWarnings = useMemo(() => detectRoomNameWarnings(zones), [zones])
+
+  const duplicateModalMeta = useMemo(() => {
+    if (!duplicateTarget) {
+      return { unitCount: 0, ruleCount: 0, extraCount: 0 }
+    }
+    const sourceUnits = childrenByZone.get(duplicateTarget.id) ?? []
+    const sourceUnitIdSet = new Set(sourceUnits.map((u) => u.id))
+    const ruleCount =
+      readPricingRulesFromResource(duplicateTarget).length +
+      sourceUnits.reduce((sum, u) => sum + readPricingRulesFromResource(u).length, 0)
+    const extraConfigs = activeVenue ? readExtraConfigs(activeVenue.id) : {}
+    const extraCount = branchExtras.filter((extra) => {
+      if (extra.scope === "venue_wide") return false
+      if (extra.resource_ids.includes(duplicateTarget.id)) return true
+      if (extra.resource_ids.some((id) => sourceUnitIdSet.has(id))) return true
+      const cfg = extraConfigs[extra.id]
+      if (!cfg) return false
+      return cfg.mounts.some(
+        (m) =>
+          m.roomId === duplicateTarget.id ||
+          (m.unitIds ?? []).some((id) => sourceUnitIdSet.has(id)),
+      )
+    }).length
+    return { unitCount: sourceUnits.length, ruleCount, extraCount }
+  }, [duplicateTarget, childrenByZone, activeVenue, branchExtras])
 
   if (isCombinedView) {
     return (
@@ -955,8 +1036,196 @@ export default function PartnerResourcesPage() {
     createMutation.isPending ||
     updateMutation.isPending ||
     deleteMutation.isPending ||
+    saveExtraMutation.isPending ||
     bulkCreating ||
+    savingLayout ||
+    duplicatingRoom ||
     templateBusy !== null
+
+  async function handleConfirmDuplicateRoom(options: {
+    count: number
+    attachRulesAndExtras: boolean
+    names: string[]
+  }) {
+    if (!duplicateTarget || !activeVenue) return
+    setError(null)
+    setNotice(null)
+    setDuplicatingRoom(true)
+
+    const sourceRoom = duplicateTarget
+    const sourceUnits = [...(childrenByZone.get(sourceRoom.id) ?? [])].sort((a, b) =>
+      a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.name.localeCompare(b.name),
+    )
+    const sourceBookingMode = readRoomBookingMode(sourceRoom)
+    const dbBookingMode = sourceBookingMode === "bundle_only" ? "bundle_only" : "hybrid"
+    const placedPositions: LayoutPosition[] = []
+    for (const r of [...zones, ...standaloneUnits]) {
+      const parsed = parseLayoutPosition(r.layout_position)
+      if (parsed) placedPositions.push(parsed)
+    }
+    const baseSourcePos: LayoutPosition = parseLayoutPosition(sourceRoom.layout_position) ?? {
+      x: 20,
+      y: 20,
+      w: 340,
+      h: 240,
+      rotation: 0,
+    }
+
+    const mappings: RoomCloneMapping[] = []
+    const createdNames: string[] = []
+    const templateIds = new Set(readPricingTemplates(activeVenue.id).map((t) => t.id))
+
+    try {
+      for (const nextName of options.names) {
+        const slot = findDuplicateRoomSlot(baseSourcePos, placedPositions)
+        placedPositions.push(slot)
+
+        const roomMeta = buildCleanClonedMetadata(sourceRoom, sourceBookingMode, null)
+        const createdRoom = await createMutation.mutateAsync({
+          venue_id: activeVenue.id,
+          is_zone: true,
+          container_booking_mode: dbBookingMode,
+          name: nextName,
+          category: sourceRoom.category,
+          hourly_rate: sourceRoom.hourly_rate,
+          parent_id: null,
+          operational_status: "operational",
+          metadata: roomMeta,
+          layout_position: slot as unknown as Json,
+        })
+
+        if (options.attachRulesAndExtras) {
+          const clonedRoomRules = buildClonedPricingRulesForResource(
+            sourceRoom,
+            createdRoom.id,
+            createdRoom.id,
+            templateIds,
+          )
+          if (clonedRoomRules.length > 0) {
+            await updateMutation.mutateAsync({
+              resourceId: createdRoom.id,
+              values: {
+                metadata: buildCleanClonedMetadata(
+                  sourceRoom,
+                  sourceBookingMode,
+                  clonedRoomRules,
+                ),
+              },
+            })
+          }
+        }
+
+        const unitIdMap = new Map<string, string>()
+        for (const sourceUnit of sourceUnits) {
+          const unitMeta = buildCleanClonedMetadata(sourceUnit, null, null)
+          const createdUnit = await createMutation.mutateAsync({
+            venue_id: activeVenue.id,
+            is_zone: false,
+            name: sourceUnit.name,
+            category: sourceUnit.category,
+            hourly_rate: sourceUnit.hourly_rate,
+            parent_id: createdRoom.id,
+            sort_order: sourceUnit.sort_order,
+            operational_status: "operational",
+            metadata: unitMeta,
+          })
+          unitIdMap.set(sourceUnit.id, createdUnit.id)
+
+          if (options.attachRulesAndExtras) {
+            const clonedUnitRules = buildClonedPricingRulesForResource(
+              sourceUnit,
+              createdUnit.id,
+              createdRoom.id,
+              templateIds,
+            )
+            if (clonedUnitRules.length > 0) {
+              await updateMutation.mutateAsync({
+                resourceId: createdUnit.id,
+                values: {
+                  metadata: buildCleanClonedMetadata(sourceUnit, null, clonedUnitRules),
+                },
+              })
+            }
+          }
+        }
+
+        mappings.push({
+          sourceRoomId: sourceRoom.id,
+          newRoomId: createdRoom.id,
+          unitIdMap,
+        })
+        createdNames.push(nextName)
+      }
+
+      if (options.attachRulesAndExtras && mappings.length > 0) {
+        const templates = readPricingTemplates(activeVenue.id)
+        if (templates.length > 0) {
+          const updatedTemplates = appendClonesToPricingTemplates(templates, mappings)
+          if (updatedTemplates.changed) {
+            writePricingTemplates(activeVenue.id, updatedTemplates.next)
+          }
+        }
+
+        const extraConfigs = readExtraConfigs(activeVenue.id)
+        let extraConfigsChanged = false
+        const nextExtraConfigs = { ...extraConfigs }
+
+        for (const extra of branchExtras) {
+          if (extra.scope !== "selected_resources") continue
+          const result = computeClonedExtraMounts(
+            extraConfigs[extra.id],
+            extra.resource_ids,
+            mappings,
+          )
+          if (!result.changed) continue
+
+          nextExtraConfigs[extra.id] = {
+            totalStock: extraConfigs[extra.id]?.totalStock ?? null,
+            maxPerBooking: extraConfigs[extra.id]?.maxPerBooking ?? 1,
+            mounts: result.nextMounts,
+          }
+          extraConfigsChanged = true
+
+          await saveExtraMutation.mutateAsync({
+            id: extra.id,
+            values: {
+              name: extra.name,
+              description: extra.description,
+              price: extra.price,
+              billing_type: extra.billing_type,
+              scope: extra.scope,
+              is_active: extra.is_active,
+            },
+            resourceIds: result.nextResourceIds,
+          })
+        }
+
+        if (extraConfigsChanged) {
+          writeExtraConfigs(activeVenue.id, nextExtraConfigs)
+        }
+      }
+
+      if (mappings[0]) {
+        setSelectedResourceId(mappings[0].newRoomId)
+      }
+      setDuplicateTarget(null)
+      setNotice(
+        createdNames.length === 1
+          ? `Created "${createdNames[0]}".`
+          : `Created ${createdNames.length} copies of ${sourceRoom.name}.`,
+      )
+    } catch (err) {
+      setDuplicateTarget(null)
+      setError(
+        normalizeError(err, {
+          source: "supabase_db",
+          operation: "duplicate_room",
+        }),
+      )
+    } finally {
+      setDuplicatingRoom(false)
+    }
+  }
 
   async function handleSaveLayoutPositions(updates: LayoutUpdateItem[]) {
     setError(null)
@@ -1108,6 +1377,16 @@ export default function PartnerResourcesPage() {
           onDismiss={() => setError(null)}
         />
       ) : null}
+      {warningNotice ? (
+        <Notice
+          tone="warning"
+          title="Booking overlap"
+          autoDismissMs={6000}
+          onDismiss={() => setWarningNotice(null)}
+        >
+          {warningNotice}
+        </Notice>
+      ) : null}
       {notice ? <Notice tone="success" title="Updated" autoDismissMs={5000} onDismiss={() => setNotice(null)}>{notice}</Notice> : null}
 
       {resources.length > 0 ? (
@@ -1251,6 +1530,7 @@ export default function PartnerResourcesPage() {
               <ResourceLayoutEditor
                 resources={resources}
                 pricingRules={allPricingRules}
+                roomNameWarnings={roomNameWarnings}
                 branchId={activeVenue.id}
                 occupancySessions={occupancy.sessions}
                 nowMs={occupancy.nowMs}
@@ -1259,6 +1539,7 @@ export default function PartnerResourcesPage() {
                 selectedId={selectedResourceId}
                 onSelectedIdChange={setSelectedResourceId}
                 onSavePositions={handleSaveLayoutPositions}
+                onDuplicateRoom={canManage ? setDuplicateTarget : undefined}
                 onDeleteResource={canManage ? setDeleteTarget : undefined}
                 onCreateRoom={canManage ? () => openCreate(true) : undefined}
                 onCreateUnit={
@@ -1285,6 +1566,7 @@ export default function PartnerResourcesPage() {
                       const zoneMaint = zone.operational_status === "maintenance"
                       const roomMode = readRoomBookingMode(zone)
                       const roomDiscountBadge = getRoomWideDiscountBadge(zone, allPricingRules)
+                      const nameWarning = roomNameWarnings.get(zone.id) ?? null
                       const isSelected = selectedResourceId === zone.id
 
                       return (
@@ -1338,10 +1620,47 @@ export default function PartnerResourcesPage() {
                                       <ChevronRight className="size-4" />
                                     )}
                                   </button>
-                                  <CardTitle className="truncate text-base">{zone.name}</CardTitle>
+                                  <CardTitle
+                                    title={nameWarning ? nameWarning.detailLabel : zone.name}
+                                    className={`truncate text-base ${
+                                      nameWarning?.severity === "duplicate"
+                                        ? "text-destructive"
+                                        : nameWarning?.severity === "similar"
+                                          ? "text-amber-700 dark:text-amber-400"
+                                          : ""
+                                    }`}
+                                  >
+                                    {zone.name}
+                                  </CardTitle>
+                                  {nameWarning ? (
+                                    <span
+                                      title={nameWarning.detailLabel}
+                                      className={`inline-flex shrink-0 ${
+                                        nameWarning.severity === "duplicate"
+                                          ? "text-destructive"
+                                          : "text-amber-600 dark:text-amber-400"
+                                      }`}
+                                    >
+                                      <AlertTriangle className="size-3.5" />
+                                    </span>
+                                  ) : null}
                                 </div>
 
                                 <div className="flex shrink-0 items-center gap-1">
+                                  {canManage ? (
+                                    <button
+                                      type="button"
+                                      aria-label={`Duplicate ${zone.name}`}
+                                      title="Duplicate room"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        setDuplicateTarget(zone)
+                                      }}
+                                      className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[#a21c78]/10 hover:text-[#a21c78]"
+                                    >
+                                      <Copy className="size-3.5" />
+                                    </button>
+                                  ) : null}
                                   <Badge
                                     className={
                                       zoneMaint
@@ -1756,6 +2075,11 @@ export default function PartnerResourcesPage() {
             childrenByRoom={childrenByZone}
             effectiveParentId={(selectedResource ?? renderedInspectorResource)?.parent_id ?? null}
             pricingRules={allPricingRules}
+            roomNameWarning={
+              (selectedResource ?? renderedInspectorResource)?.is_zone
+                ? (roomNameWarnings.get((selectedResource ?? renderedInspectorResource)!.id) ?? null)
+                : null
+            }
             extras={branchExtras}
             occupancySession={
               (selectedResource ?? renderedInspectorResource) &&
@@ -1768,22 +2092,76 @@ export default function PartnerResourcesPage() {
                   ] ?? null)
                 : null
             }
+            nextBooking={(() => {
+              const target = selectedResource ?? renderedInspectorResource
+              if (!target || target.is_zone) return null
+              const session =
+                occupancy.sessions[makeOccupancyKey(activeVenue.id, target.id)] ?? null
+              return findNextBookingForResource(
+                upcomingBookings,
+                activeVenue.id,
+                target.id,
+                target.parent_id ?? null,
+                session,
+                occupancy.nowMs,
+              )
+            })()}
             nowMs={occupancy.nowMs}
             onStartWalkIn={(unit: ResourceRow, duration: WalkInDuration, label?: string) => {
-              const session = occupancy.startWalkIn(activeVenue.id, unit.id, duration, label)
-              setNotice(`${unit.name} occupied until ${formatEndsAtLabel(session.endsAt)}.`)
+              setError(null)
+              setWarningNotice(null)
+              try {
+                const session = occupancy.startWalkIn(activeVenue.id, unit.id, duration, label)
+                setNotice(`${unit.name} occupied until ${formatEndsAtLabel(session.endsAt)}.`)
+              } catch (err) {
+                setError(normalizeError(err, { source: "ui", operation: "start_walk_in_session" }))
+              }
             }}
             onExtendWalkIn={(unit: ResourceRow, extraMinutes: number) => {
-              const session = occupancy.extendWalkIn(activeVenue.id, unit.id, extraMinutes)
-              if (session) {
-                setNotice(
-                  `${unit.name} extended by ${extraMinutes}m until ${formatEndsAtLabel(session.endsAt)}.`,
-                )
+              const key = makeOccupancyKey(activeVenue.id, unit.id)
+              const snapshot = occupancy.sessions[key] ?? null
+              if (!snapshot) return
+              const overlap = findExtensionOverlapBooking(
+                upcomingBookings,
+                activeVenue.id,
+                unit.id,
+                unit.parent_id ?? null,
+                snapshot.endsAt,
+                extraMinutes,
+                occupancy.nowMs,
+              )
+              setError(null)
+              try {
+                const session = occupancy.extendWalkIn(activeVenue.id, unit.id, extraMinutes)
+                if (session) {
+                  setNotice(
+                    `${unit.name} extended by ${extraMinutes}m until ${formatEndsAtLabel(session.endsAt)}.`,
+                  )
+                  if (overlap) {
+                    setWarningNotice(
+                      `${unit.name} now overlaps an upcoming booking starting at ${formatEndsAtLabel(overlap.startTime)}.`,
+                    )
+                  } else {
+                    setWarningNotice(null)
+                  }
+                }
+              } catch (err) {
+                restoreOccupancySession(activeVenue.id, unit.id, snapshot)
+                setError(normalizeError(err, { source: "ui", operation: "extend_walk_in_session" }))
               }
             }}
             onReleaseUnit={(unit: ResourceRow) => {
-              occupancy.releaseUnit(activeVenue.id, unit.id)
-              setNotice(`${unit.name} is now available.`)
+              const key = makeOccupancyKey(activeVenue.id, unit.id)
+              const snapshot = occupancy.sessions[key] ?? null
+              setError(null)
+              try {
+                occupancy.releaseUnit(activeVenue.id, unit.id)
+                setWarningNotice(null)
+                setNotice(`${unit.name} ended and is now available.`)
+              } catch (err) {
+                restoreOccupancySession(activeVenue.id, unit.id, snapshot)
+                setError(normalizeError(err, { source: "ui", operation: "end_walk_in_session" }))
+              }
             }}
             onClose={() => setSelectedResourceId(null)}
             onSelectResourceId={setSelectedResourceId}
@@ -1800,6 +2178,7 @@ export default function PartnerResourcesPage() {
                     })
                 : undefined
             }
+            onDuplicateRoom={canManage ? setDuplicateTarget : undefined}
             onEditResource={canManage ? openEdit : undefined}
             onToggleMaintenance={
               canToggleMaint
@@ -2269,6 +2648,19 @@ export default function PartnerResourcesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DuplicateRoomModal
+        key={duplicateTarget?.id ?? "closed"}
+        open={duplicateTarget !== null}
+        sourceRoom={duplicateTarget}
+        existingRoomNames={zones.map((z) => z.name)}
+        sourceUnitCount={duplicateModalMeta.unitCount}
+        attachedRuleCount={duplicateModalMeta.ruleCount}
+        attachedExtraCount={duplicateModalMeta.extraCount}
+        isBusy={duplicatingRoom}
+        onClose={() => setDuplicateTarget(null)}
+        onConfirm={(options) => void handleConfirmDuplicateRoom(options)}
+      />
 
       <Dialog open={deleteTarget !== null} onOpenChange={(o) => !o && !deleteMutation.isPending && setDeleteTarget(null)}>
         <DialogContent>

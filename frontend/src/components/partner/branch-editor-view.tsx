@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useEffect, useState } from "react"
+import { Suspense, useEffect, useState, useSyncExternalStore } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,6 +20,7 @@ import {
   Pencil,
   Plus,
   Send,
+  Star,
   Tag,
   Trash2,
   X,
@@ -42,8 +43,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import { BranchMediaManager } from "@/components/partner/branch-media-manager"
+import { BranchReadinessModal } from "@/components/partner/branch-readiness-modal"
 import PartnerHoursPanel from "@/components/partner/hours-panel"
 import PartnerPricingPanel from "@/components/partner/pricing-panel"
+import { PartnerReviewsPanel } from "@/components/partner/partner-reviews-panel"
 import PartnerResourcesPanel from "@/components/partner/resources-panel"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { normalizeError, type AppError } from "@/lib/errors"
@@ -55,7 +58,9 @@ import {
   resolveShortMapLink,
   SHORT_MAPS_FALLBACK_HINT,
 } from "@/lib/maps-location"
-import { getBranchPublishReadiness, isLocalBranchId } from "@/lib/partner-branches"
+import { isLocalBranchId } from "@/lib/partner-branches"
+import { readPricingTemplates } from "@/lib/partner-pricing"
+import { evaluateBranchReadiness } from "@/lib/partner-readiness"
 import type { VenueWithResources } from "@/lib/queries/partner"
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn } from "@/lib/utils"
@@ -138,7 +143,7 @@ function isSectionDirty(section: EditorSection, draft: BranchDraft, base: Branch
   )
 }
 
-export type VenueWorkspaceTab = "details" | "hours" | "layout" | "pricing"
+export type VenueWorkspaceTab = "details" | "hours" | "layout" | "pricing" | "reviews"
 
 const VENUE_TABS: ReadonlyArray<{
   id: VenueWorkspaceTab
@@ -149,6 +154,7 @@ const VENUE_TABS: ReadonlyArray<{
   { id: "hours", label: "Hours", icon: Clock },
   { id: "layout", label: "Layout", icon: Layers },
   { id: "pricing", label: "Pricing & Extras", icon: Tag },
+  { id: "reviews", label: "Reviews", icon: Star },
 ]
 
 function VenueTabQuerySync({ onSelect }: { onSelect: (tab: VenueWorkspaceTab) => void }) {
@@ -156,7 +162,13 @@ function VenueTabQuerySync({ onSelect }: { onSelect: (tab: VenueWorkspaceTab) =>
   const raw = searchParams.get("tab")
 
   useEffect(() => {
-    if (raw === "details" || raw === "hours" || raw === "layout" || raw === "pricing") {
+    if (
+      raw === "details" ||
+      raw === "hours" ||
+      raw === "layout" ||
+      raw === "pricing" ||
+      raw === "reviews"
+    ) {
       onSelect(raw)
     }
   }, [raw, onSelect])
@@ -190,12 +202,21 @@ export function BranchEditorView({
   const canEdit = isOwner || can("edit_venue_profile")
 
   const baseline = buildBranchDraft(branch)
-  const readiness = getBranchPublishReadiness(branch)
+  const isHydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  )
   const isLocal = isLocalBranchId(branch.id)
   const summary = branchesById[branch.id]
   const noun = singleVenueMode ? "Venue" : "Branch"
 
   const [activeTab, setActiveTab] = useState<VenueWorkspaceTab>("details")
+  const [readinessOpen, setReadinessOpen] = useState(false)
+  const [optimisticStatus, setOptimisticStatus] = useState<"draft" | "published" | null>(null)
+  const pricingTemplates = isHydrated ? readPricingTemplates(branch.id) : []
+  const readinessReport = evaluateBranchReadiness(branch, pricingTemplates)
+  const displayStatus = optimisticStatus ?? branch.status
   const [activeEditSection, setActiveEditSection] = useState<EditorSection | null>(null)
   const [draft, setDraft] = useState<BranchDraft | null>(null)
   const [locationModalOpen, setLocationModalOpen] = useState(false)
@@ -511,31 +532,16 @@ export function BranchEditorView({
     }
   }
 
-  async function handleTogglePublish() {
-    if (!canEdit) return
+  async function executePublishStatus(nextStatus: "draft" | "published") {
     setError(null)
     setNotice(null)
-    const nextStatus = branch.status === "published" ? "draft" : "published"
-
-    if (nextStatus === "published" && !readiness.canPublish) {
-      setError(
-        normalizeError(
-          `Cannot publish "${branch.name}" yet. Complete: ${readiness.blockers.map((b) => b.label).join(", ")}.`,
-          {
-            source: "ui",
-            operation: "publish_guardrail_check",
-            httpStatus: 400,
-            log: false,
-          },
-        ),
-      )
-      return
-    }
-
     setPublishing(true)
+    setOptimisticStatus(nextStatus)
     try {
       if (isLocalBranch(branch.id)) {
         updateLocalBranch(branch.id, { status: nextStatus })
+        setReadinessOpen(false)
+        setOptimisticStatus(null)
         setNotice(
           nextStatus === "published"
             ? `${branch.name} is now live.`
@@ -550,18 +556,38 @@ export function BranchEditorView({
         .eq("id", branch.id)
       if (updateErr) throw updateErr
       await queryClient.invalidateQueries({ queryKey: ["partner", "venues"] })
+      setReadinessOpen(false)
+      setOptimisticStatus(null)
       setNotice(
         nextStatus === "published"
           ? `${branch.name} is now live.`
           : `${branch.name} moved back to draft.`,
       )
     } catch (err) {
+      setOptimisticStatus(null)
       setError(
         normalizeError(err, { source: "supabase_db", operation: "toggle_venue_publish" }),
       )
     } finally {
       setPublishing(false)
     }
+  }
+
+  async function handleTogglePublish() {
+    if (!canEdit) return
+    setError(null)
+    setNotice(null)
+    const nextStatus = displayStatus === "published" ? "draft" : "published"
+
+    if (
+      nextStatus === "published" &&
+      (!readinessReport.canPublish || readinessReport.warnings.length > 0)
+    ) {
+      setReadinessOpen(true)
+      return
+    }
+
+    await executePublishStatus(nextStatus)
   }
 
   return (
@@ -594,18 +620,13 @@ export function BranchEditorView({
               <h1 className="text-2xl font-bold tracking-tight text-foreground">{branch.name}</h1>
               <Badge
                 className={
-                  branch.status === "published"
+                  displayStatus === "published"
                     ? "bg-emerald-500/15 text-[11px] font-semibold text-emerald-700 capitalize dark:text-emerald-400"
                     : "bg-amber-500/15 text-[11px] font-semibold text-amber-700 capitalize dark:text-amber-400"
                 }
               >
-                {branch.status}
+                {displayStatus}
               </Badge>
-              {branch.status !== "published" ? (
-                <Badge variant="outline" className="border-border text-[11px] tabular-nums">
-                  {readiness.completedCount}/{readiness.totalCount} ready
-                </Badge>
-              ) : null}
               {isLocal ? (
                 <Badge variant="outline" className="border-border text-[11px]">
                   Local Draft
@@ -619,13 +640,34 @@ export function BranchEditorView({
 
           <div className="flex flex-wrap items-center gap-2">
             {canEdit ? (
+              <button
+                type="button"
+                onClick={() => setReadinessOpen(true)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40",
+                  readinessReport.status === "ready"
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400"
+                    : readinessReport.status === "ready_with_warnings"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                      : "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15",
+                )}
+              >
+                {readinessReport.badgeLabel}
+                {readinessReport.status !== "ready" ? (
+                  <span className="tabular-nums opacity-80">
+                    ({readinessReport.completedBlockingCount}/{readinessReport.totalBlockingCount})
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
+            {canEdit ? (
               <Button
                 type="button"
                 size="sm"
                 disabled={publishing}
                 onClick={() => void handleTogglePublish()}
                 className={cn(
-                  branch.status === "published"
+                  displayStatus === "published"
                     ? "border border-border bg-background text-foreground hover:bg-muted"
                     : "bg-[#a21c78] text-white hover:bg-[#a21c78]/90",
                 )}
@@ -635,7 +677,7 @@ export function BranchEditorView({
                 ) : (
                   <Send className="size-4" />
                 )}
-                {branch.status === "published" ? "Unpublish" : "Publish"}
+                {displayStatus === "published" ? "Unpublish" : "Publish"}
               </Button>
             ) : null}
             {!singleVenueMode && isOwner && isLocal && onRequestDeleteLocal ? (
@@ -685,6 +727,8 @@ export function BranchEditorView({
         <PartnerResourcesPanel />
       ) : activeTab === "pricing" ? (
         <PartnerPricingPanel />
+      ) : activeTab === "reviews" ? (
+        <PartnerReviewsPanel venueId={branch.id} venueName={branch.name} />
       ) : (
         <>
 
@@ -1376,6 +1420,20 @@ export function BranchEditorView({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <BranchReadinessModal
+        open={readinessOpen}
+        branchName={branch.name}
+        isPublished={displayStatus === "published"}
+        report={readinessReport}
+        isPublishing={publishing}
+        onClose={() => setReadinessOpen(false)}
+        onJumpToTab={(tab) => {
+          setReadinessOpen(false)
+          setActiveTab(tab)
+        }}
+        onConfirmPublish={() => void executePublishStatus("published")}
+      />
     </div>
   )
 }
