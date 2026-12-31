@@ -1,0 +1,52 @@
+# Khel.com Backlog
+
+**Goal:** one real venue takes a real, paid booking from a real customer.
+
+Source: static code audit of 2026-12-31. Confirm each bug by reproducing it before fixing it.
+
+## Now (in this order)
+
+- [x] **Secure `/api/admin/applications/notify`.** Done when: signed-out and non-admin requests are rejected and send no email.
+- [ ] **Fix the `commission_rate` unit mismatch** (0–1 vs. divided by 100). Done when: a 10% rate gives the same commission in checkout, analytics and admin config.
+- [ ] **Fix checkout on `/venues/[slug]`** and remove the legacy `/book` path. Done when: hold → pay → webhook → confirmed works in the Safepay sandbox.
+
+## Next: finish the booking loop
+
+- [ ] Check that the server applies discounts, peak rates, bundles and extras to the amount charged
+- [ ] Show real availability in the time chips (`get_available_time_chips`)
+- [ ] Save walk-ins to the database so they block online slots (today: `localStorage` only)
+- [ ] Let customers cancel (RLS blocks it); decide the refund rule first
+- [ ] Show venue name, resource and slot time in My Bookings
+- [ ] Send a booking confirmation (email or notification)
+
+## Next: let a real venue onboard
+
+- [ ] Fix admin sign-in being blocked by the admin layout
+- [ ] Fix `/partner/verify` being blocked and applicant photo uploads returning 401
+- [ ] Keep one application approval path, and fix rejection permissions
+- [ ] Save new branches to Supabase (today: `localStorage` only)
+- [ ] Match publish readiness checks to the database trigger (business email and phone)
+- [ ] Make `approved → published` work
+
+## Before launch
+
+- [ ] Merge the two `notifications` table definitions
+- [ ] Persist extra stock and limits, and pricing templates
+- [ ] Test that one owner can't read or change another owner's data
+- [ ] Let `venue_staff` sign in (move to Now if your pilot venue needs staff)
+- [ ] Add forgot/reset password
+- [ ] Give admin a way to handle refunds
+- [ ] Deploy to a hosted staging project and repeat the whole booking flow there
+
+## Later (don't start yet)
+
+- Reviews and feed moderation, report queues
+- Payout automation
+- Multi-role permissions, custom role editor
+- Out-of-service policy
+- Admin analytics, broadcast notifications, navigation cleanup
+- Favorites, OAuth, rescheduling, wallet, push, multi-language
+
+## Idea inbox
+
+-

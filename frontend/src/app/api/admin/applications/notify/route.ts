@@ -1,31 +1,51 @@
 import { NextResponse } from "next/server"
+import { z } from "zod"
 import {
   sendApplicationApprovedEmail,
   sendApplicationRejectedEmail,
 } from "@/lib/email/partner-emails"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { requirePlatformAdmin } from "@/lib/supabase-admin"
+
+const notifyApplicationSchema = z.object({
+  applicationId: z.string().uuid(),
+  status: z.enum(["approved", "rejected"]),
+  reason: z.string().trim().max(1000).optional(),
+})
 
 export async function POST(request: Request) {
+  const auth = await requirePlatformAdmin(request, "manage_applications", {
+    scope: "admin/applications/notify",
+  })
+  if (!auth.ok) return auth.response
+  const { adminClient: supabase } = auth
+
+  let rawBody: unknown
   try {
-    const body = (await request.json()) as {
-      applicationId?: string
-      status?: "approved" | "rejected"
-      reason?: string
-    }
-    if (!body.applicationId || (body.status !== "approved" && body.status !== "rejected")) {
-      return NextResponse.json({ error: "Invalid notification payload." }, { status: 400 })
-    }
+    rawBody = await request.json()
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 })
+  }
 
-    const supabase = createSupabaseAdminClient()
-    if (!supabase) {
-      return NextResponse.json({ status: "skipped", reason: "missing_service_key" })
-    }
+  const parsed = notifyApplicationSchema.safeParse(rawBody)
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid notification payload.", details: parsed.error.flatten().fieldErrors },
+      { status: 400 },
+    )
+  }
 
-    const { data: app } = await supabase
+  const { applicationId, status, reason } = parsed.data
+
+  try {
+    const { data: app, error: appErr } = await supabase
       .from("venue_applications")
       .select("id, venue_name, applicant_email, email, rejection_reason")
-      .eq("id", body.applicationId)
+      .eq("id", applicationId)
       .maybeSingle()
+
+    if (appErr) {
+      return NextResponse.json({ error: appErr.message }, { status: 500 })
+    }
 
     if (!app) {
       return NextResponse.json({ error: "Application not found." }, { status: 404 })
@@ -37,19 +57,19 @@ export async function POST(request: Request) {
     }
 
     const result =
-      body.status === "approved"
+      status === "approved"
         ? await sendApplicationApprovedEmail({ to, venueName: app.venue_name })
         : await sendApplicationRejectedEmail({
             to,
             venueName: app.venue_name,
-            reason: body.reason || app.rejection_reason || "Please review and resubmit.",
+            reason: reason || app.rejection_reason || "Please review and resubmit.",
           })
 
     if (result.status === "sent") {
       await supabase
         .from("venue_applications")
         .update({
-          last_notified_status: body.status,
+          last_notified_status: status,
           last_notified_at: new Date().toISOString(),
         })
         .eq("id", app.id)
@@ -59,7 +79,7 @@ export async function POST(request: Request) {
   } catch (err) {
     return NextResponse.json(
       { status: "failed", error: err instanceof Error ? err.message : "Unknown error" },
-      { status: 200 },
+      { status: 500 },
     )
   }
 }
