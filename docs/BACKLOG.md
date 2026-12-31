@@ -21,6 +21,8 @@ Source: static code audit of 2026-12-31. Confirm each bug by reproducing it befo
 - [ ] Let customers cancel (RLS blocks it); decide the refund rule first
 - [ ] Show venue name, resource and slot time in My Bookings
 - [ ] Send a booking confirmation (email or notification)
+- [ ] **Simpler booking screen:** choose date, then resource, then time, then see a summary.
+- [ ] **Squad hold:** hold a resource for 5 minutes without paying (normal users: 1/week, Pro users: 3/week). Admin can change the hold length and weekly limits. Week resets Monday, Pakistan time (`Asia/Karachi`). One active hold per user; cancelled or expired holds still count. Server must enforce all limits (fix `hold_resource_time` not checking the weekly limit, and fix profile page hold count always showing `0`). Moving to payment grants the normal payment hold time once. Limit repeated unpaid payment holds.
 
 ## Next: let a real venue onboard
 
