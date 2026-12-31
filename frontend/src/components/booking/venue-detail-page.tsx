@@ -384,7 +384,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
               <img
                 src={venue.avatar_url}
                 alt={`${venue.name} logo`}
-                className="size-12 rounded-xl border border-white/10 object-cover"
+                className="size-12 rounded-xl border border-border object-cover"
               />
             ) : null}
             <Badge variant="secondary">Published venue</Badge>
@@ -411,7 +411,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-white/10 bg-[#18181B] p-6">
+        <div className="rounded-2xl border border-border bg-card p-6 text-card-foreground">
           <p className="text-xs font-semibold uppercase tracking-wider text-primary">
             Instant Booking
           </p>
@@ -430,7 +430,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
 
       <section id="times" className="mt-12 grid gap-8 lg:grid-cols-[1fr_0.42fr]">
         <div className="space-y-6">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#18181B] p-3">
+          <div className="rounded-2xl border border-border bg-card p-3 text-card-foreground">
             <div className="flex items-center gap-2 px-1 pb-2">
               <CalendarDays className="size-4 text-primary" />
               <p className="text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">
@@ -444,6 +444,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                   <button
                     key={option}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
                       resetHold()
                       setSelection(null)
@@ -451,8 +452,8 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                     }}
                     className={`min-w-20 shrink-0 rounded-xl border px-3 py-2 text-center transition-all ${
                       active
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-white/[0.08] bg-[#121212] hover:border-primary/40"
+                        ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                        : "border-border bg-background text-foreground hover:border-primary/50 hover:bg-primary/5"
                     }`}
                   >
                     <span className="block text-[11px] font-semibold uppercase opacity-70">
@@ -551,12 +552,12 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                   !rateInfo.valid
 
                 return (
-                  <Card key={zone.id} className="border-white/10 bg-[#18181B]">
-                    <CardHeader className="border-b border-white/[0.08] pb-4">
+                  <Card key={zone.id} className="border-border bg-card text-card-foreground">
+                    <CardHeader className="border-b border-border pb-4">
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <CardTitle className="text-lg">{zone.name}</CardTitle>
+                            <CardTitle className="text-lg text-card-foreground">{zone.name}</CardTitle>
                             <Badge variant="secondary" className="text-[11px]">
                               {zone.container_booking_mode === "bundle_only"
                                 ? "Full Zone Bundle"
@@ -566,7 +567,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                             Number(zone.bundle_discount_value) > 0 ? (
                               <Badge
                                 variant="outline"
-                                className="border-emerald-500/40 text-[11px] tabular-nums text-emerald-400"
+                                className="border-emerald-600/30 bg-emerald-500/10 text-[11px] tabular-nums text-emerald-700 dark:border-emerald-500/40 dark:text-emerald-400"
                               >
                                 Save{" "}
                                 {zone.bundle_discount_type === "percentage"
@@ -598,8 +599,8 @@ export function VenueDetailPage({ slug }: { slug: string }) {
 
                     <CardContent className="space-y-4 pt-4">
                       {bundleBlocked ? (
-                        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-                          <AlertTriangle className="size-4 shrink-0 text-red-400" />
+                        <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+                          <AlertTriangle className="size-4 shrink-0" />
                           <span>
                             Full-Zone bundle is temporarily unavailable due to unit maintenance.
                           </span>
@@ -614,33 +615,43 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                             Book Full Zone
                           </p>
                           <div className="flex flex-wrap gap-2">
-                            {timeWindows.map((win) => (
-                              <Button
-                                key={`${zone.id}-${win.startTime}`}
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="border-white/10 bg-[#121212] tabular-nums hover:border-primary"
-                                onClick={() =>
-                                  openBookingDrawer({
-                                    resource: zone,
-                                    label: `${zone.name} (Full Zone)`,
-                                    hourlyRate: rateInfo.finalRate,
-                                    startTime: win.startTime,
-                                    endTime: win.endTime,
-                                    isBundle: true,
-                                  })
-                                }
-                              >
-                                {formatTime(win.startTime)}
-                              </Button>
-                            ))}
+                            {timeWindows.map((win) => {
+                              const isSelected =
+                                selection?.resource.id === zone.id &&
+                                selection?.startTime === win.startTime
+                              return (
+                                <Button
+                                  key={`${zone.id}-${win.startTime}`}
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  aria-pressed={isSelected}
+                                  className={
+                                    isSelected
+                                      ? "border-primary bg-primary text-primary-foreground shadow-sm ring-2 ring-primary/30 tabular-nums hover:bg-primary/90 hover:text-primary-foreground"
+                                      : "border-border bg-background text-foreground tabular-nums hover:border-primary hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:border-border/60 disabled:bg-muted disabled:text-muted-foreground disabled:line-through disabled:opacity-70"
+                                  }
+                                  onClick={() =>
+                                    openBookingDrawer({
+                                      resource: zone,
+                                      label: `${zone.name} (Full Zone)`,
+                                      hourlyRate: rateInfo.finalRate,
+                                      startTime: win.startTime,
+                                      endTime: win.endTime,
+                                      isBundle: true,
+                                    })
+                                  }
+                                >
+                                  {formatTime(win.startTime)}
+                                </Button>
+                              )
+                            })}
                           </div>
                         </div>
                       )}
 
                       {zone.container_booking_mode === "hybrid" && visibleChildren.length > 0 ? (
-                        <div className="space-y-3 border-t border-white/[0.08] pt-4">
+                        <div className="space-y-3 border-t border-border pt-4">
                           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                             Or book an individual unit inside {zone.name}
                           </p>
@@ -651,6 +662,9 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                                 unit={unit}
                                 timeWindows={timeWindows}
                                 date={date}
+                                selectedStartTime={
+                                  selection?.resource.id === unit.id ? selection.startTime : null
+                                }
                                 onPick={(win) =>
                                   openBookingDrawer({
                                     resource: unit,
@@ -686,6 +700,9 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                     unit={unit}
                     timeWindows={timeWindows}
                     date={date}
+                    selectedStartTime={
+                      selection?.resource.id === unit.id ? selection.startTime : null
+                    }
                     onPick={(win) =>
                       openBookingDrawer({
                         resource: unit,
@@ -704,12 +721,12 @@ export function VenueDetailPage({ slug }: { slug: string }) {
         </div>
 
         <aside className="space-y-5">
-          <Card className="border-white/10 bg-[#18181B]">
+          <Card className="border-border bg-card text-card-foreground">
             <CardHeader>
               <CardTitle>Amenities</CardTitle>
             </CardHeader>
             <CardContent>
-              <ul className="grid gap-3 text-sm text-secondary-foreground">
+              <ul className="grid gap-3 text-sm text-foreground">
                 {amenities.length ? (
                   amenities.map((amenity) => (
                     <li key={amenity} className="flex items-center gap-2 capitalize">
@@ -726,7 +743,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
             </CardContent>
           </Card>
 
-          <Card className="border-white/10 bg-[#18181B]">
+          <Card className="border-border bg-card text-card-foreground">
             <CardHeader>
               <CardTitle>Good sports etiquette</CardTitle>
             </CardHeader>
@@ -769,7 +786,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                   </Notice>
                 ) : null}
 
-                <div className="grid gap-3 rounded-xl border border-white/10 bg-[#18181B] p-4 text-sm">
+                <div className="grid gap-3 rounded-xl border border-border bg-muted/40 p-4 text-sm text-foreground">
                   <div className="flex items-center justify-between gap-3">
                     <span className="inline-flex items-center gap-2 text-muted-foreground">
                       <Clock3 className="size-4" /> Time
@@ -791,7 +808,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                 </div>
 
                 {applicableExtras.length > 0 ? (
-                  <div className="space-y-3 rounded-xl border border-white/10 bg-[#18181B] p-4">
+                  <div className="space-y-3 rounded-xl border border-border bg-muted/40 p-4 text-foreground">
                     <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
                       <PackagePlus className="size-4" />
                       Add-On Extras
@@ -802,7 +819,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                         return (
                           <div
                             key={extra.id}
-                            className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#121212] p-2.5"
+                            className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-2.5 text-foreground"
                           >
                             <div className="min-w-0">
                               <p className="truncate text-sm font-medium">{extra.name}</p>
@@ -841,7 +858,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
                   </div>
                 ) : null}
 
-                <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#18181B] px-4 py-3">
+                <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 px-4 py-3 text-foreground">
                   <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                     <LockKeyhole className="size-4" /> Total Payable
                   </span>
@@ -914,28 +931,33 @@ function UnitBookingCard({
   unit,
   timeWindows,
   date,
+  selectedStartTime,
   onPick,
 }: {
   unit: ResourceRow
   timeWindows: Array<{ startTime: string; endTime: string }>
   date: string
+  selectedStartTime: string | null
   onPick: (window: { startTime: string; endTime: string }) => void
 }) {
   const isMaintenance = unit.operational_status === "maintenance"
 
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-[#121212] p-3.5">
+    <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-foreground">
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold">{unit.name}</span>
+            <span className="text-sm font-semibold text-foreground">{unit.name}</span>
             {unit.category ? (
               <Badge variant="outline" className="text-[10px]">
                 {unit.category}
               </Badge>
             ) : null}
             {isMaintenance ? (
-              <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-300">
+              <Badge
+                variant="outline"
+                className="border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-800 dark:text-amber-300"
+              >
                 Maintenance
               </Badge>
             ) : null}
@@ -947,7 +969,7 @@ function UnitBookingCard({
       </div>
 
       {isMaintenance ? (
-        <p className="mt-2 text-xs text-amber-300/80">
+        <p className="mt-2 text-xs text-amber-800 dark:text-amber-300/90">
           Temporarily unavailable for maintenance.
         </p>
       ) : timeWindows.length === 0 ? (
@@ -956,18 +978,26 @@ function UnitBookingCard({
         </p>
       ) : (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {timeWindows.map((win) => (
-            <Button
-              key={`${unit.id}-${win.startTime}`}
-              type="button"
-              size="xs"
-              variant="outline"
-              className="border-white/10 bg-[#18181B] tabular-nums hover:border-primary"
-              onClick={() => onPick(win)}
-            >
-              {formatTime(win.startTime)}
-            </Button>
-          ))}
+          {timeWindows.map((win) => {
+            const isSelected = selectedStartTime === win.startTime
+            return (
+              <Button
+                key={`${unit.id}-${win.startTime}`}
+                type="button"
+                size="xs"
+                variant="outline"
+                aria-pressed={isSelected}
+                className={
+                  isSelected
+                    ? "border-primary bg-primary text-primary-foreground shadow-sm ring-2 ring-primary/30 tabular-nums hover:bg-primary/90 hover:text-primary-foreground"
+                    : "border-border bg-background text-foreground tabular-nums hover:border-primary hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:border-border/60 disabled:bg-muted disabled:text-muted-foreground disabled:line-through disabled:opacity-70"
+                }
+                onClick={() => onPick(win)}
+              >
+                {formatTime(win.startTime)}
+              </Button>
+            )
+          })}
         </div>
       )}
     </div>
