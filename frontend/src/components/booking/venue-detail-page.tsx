@@ -48,6 +48,7 @@ import {
   usePublicVenueExtras,
   useVenue,
 } from "@/hooks/use-customer-data"
+import { useHoldExpiryMinutes } from "@/lib/app-config"
 import { isSupabaseConfigured } from "@/lib/supabase-browser"
 import { WEEKDAYS, type ResourceRow, type WeeklyOperatingHours } from "@/lib/database.types"
 import type { PublicVenueExtra } from "@/lib/queries/customer"
@@ -62,7 +63,6 @@ import {
 } from "@/lib/utils"
 
 const DEFAULT_ADVANCE_DAYS = 14
-const HOLD_DURATION_MINUTES = 10
 
 function shiftDate(value: string, days: number): string {
   const parsed = new Date(`${value}T00:00:00`)
@@ -162,6 +162,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
 
   const venue = venueQuery.data ?? null
   const extrasQuery = usePublicVenueExtras(venue?.id ?? null)
+  const holdExpiryMinutes = useHoldExpiryMinutes()
   const holdMutation = useHoldResourceTimeMutation()
 
   const resources = useMemo(
@@ -315,7 +316,7 @@ export function VenueDetailPage({ slug }: { slug: string }) {
         userId: profile.id,
       })
       setHoldLogId(newHoldId)
-      setHeldUntil(new Date(Date.now() + HOLD_DURATION_MINUTES * 60 * 1000).toISOString())
+      setHeldUntil(new Date(Date.now() + holdExpiryMinutes * 60 * 1000).toISOString())
       setHoldExpired(false)
     } catch (caught) {
       const message =
