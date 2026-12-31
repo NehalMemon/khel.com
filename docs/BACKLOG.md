@@ -7,7 +7,8 @@ Source: static code audit of 2026-12-31. Confirm each bug by reproducing it befo
 ## Now (in this order)
 
 - [x] **Secure `/api/admin/applications/notify`.** Done when: signed-out and non-admin requests are rejected and send no email.
-- [ ] **Fix the `commission_rate` unit mismatch** (0–1 vs. divided by 100). Done when: a 10% rate gives the same commission in checkout, analytics and admin config.
+- [x] **Fix the `commission_rate` unit mismatch** (0–1 vs. divided by 100). Done when: a 10% rate gives the same commission in checkout, analytics and admin config. *(Live checkout not yet tested.)*
+- [ ] **Booking insert fails because `gen_random_bytes` is not found in `generate_check_in_code()`**
 - [ ] **Fix checkout on `/venues/[slug]`** and remove the legacy `/book` path. Done when: hold → pay → webhook → confirmed works in the Safepay sandbox.
 
 ## Next: finish the booking loop

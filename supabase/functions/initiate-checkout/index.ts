@@ -182,7 +182,25 @@ Deno.serve(async (req: Request): Promise<Response> => {
       typeof config?.hold_expiry_minutes === "number" && config.hold_expiry_minutes > 0
         ? config.hold_expiry_minutes
         : 5;
-    const commissionRate = Number(config?.commission_rate) || 0;
+
+    const rawCommissionRate = config?.commission_rate;
+    if (
+      rawCommissionRate === null ||
+      rawCommissionRate === undefined ||
+      (typeof rawCommissionRate === "string" && rawCommissionRate.trim() === "")
+    ) {
+      throw new HttpError(
+        500,
+        "Platform commission_rate is missing or invalid. Expected a decimal fraction between 0 and 1.",
+      );
+    }
+    const commissionRate = Number(rawCommissionRate);
+    if (!Number.isFinite(commissionRate) || commissionRate < 0 || commissionRate > 1) {
+      throw new HttpError(
+        500,
+        `Platform commission_rate (${String(rawCommissionRate)}) is invalid. Expected a decimal fraction between 0 and 1.`,
+      );
+    }
 
     // 4. Query hold_logs joined with resources & parent venue
     const holdSelect = `
@@ -447,7 +465,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       throw new HttpError(400, "Calculated booking amount must be greater than zero");
     }
 
-    const commissionAmount = roundCurrency((totalAmount * commissionRate) / 100);
+    const commissionAmount = roundCurrency(totalAmount * commissionRate);
     const venuePayout = roundCurrency(totalAmount - commissionAmount);
 
     // 7. Reuse existing pending booking for this hold window or insert a new one
