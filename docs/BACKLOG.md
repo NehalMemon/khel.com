@@ -15,7 +15,7 @@ Source: static code audit of 2026-12-31. Confirm each bug by reproducing it befo
 
 - [ ] Check that the server applies discounts, peak rates, bundles and extras to the amount charged
 - [ ] Show real availability in the time chips (`get_available_time_chips`)
-- [ ] Venue page hardcodes a 10-minute hold instead of using `hold_expiry_minutes` from `app_config`
+- [x] Venue page hardcodes a 10-minute hold instead of using `hold_expiry_minutes` from `app_config`
 - [ ] **Per-venue commission rate:** treat `app_config.commission_rate` as the base rate for all venues; let admins (admin-only) set an override rate for a specific venue. Label the current admin config field "Base commission rate" with help text explaining it, and keep existing bookings at the rate they were booked with.
 - [ ] Save walk-ins to the database so they block online slots (today: `localStorage` only)
 - [ ] Let customers cancel (RLS blocks it); decide the refund rule first
