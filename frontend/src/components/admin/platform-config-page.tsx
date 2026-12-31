@@ -17,17 +17,35 @@ import { getErrorMessage } from "@/lib/utils"
 
 type Draft = { commission: string; radius: string; hold: string }
 
+const COMMISSION_ERROR =
+  "Base commission must be a number between 0 and 100 (decimals like 7.5 are allowed)."
+
+function fractionToPercentString(rate: number): string {
+  return Number((rate * 100).toFixed(6)).toString()
+}
+
+function parseCommissionPercent(raw: string): { value: number | null; error: string | null } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { value: null, error: COMMISSION_ERROR }
+  const parsed = Number(trimmed)
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+    return { value: null, error: COMMISSION_ERROR }
+  }
+  return { value: Number((parsed / 100).toFixed(6)), error: null }
+}
+
 function toDraft(values: AppConfigValues): Draft {
   return {
-    commission: String(values.commission_rate),
+    commission: fractionToPercentString(values.commission_rate),
     radius: String(values.default_search_radius_km),
     hold: String(values.hold_expiry_minutes),
   }
 }
 
 function fromDraft(draft: Draft): AppConfigValues {
+  const commission = parseCommissionPercent(draft.commission)
   return {
-    commission_rate: Number(draft.commission),
+    commission_rate: commission.value ?? Number.NaN,
     default_search_radius_km: Number(draft.radius),
     hold_expiry_minutes: Number(draft.hold),
   }
@@ -39,8 +57,13 @@ function ConfigForm({ stored }: { stored: AppConfigValues }) {
   const [saved, setSaved] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const validationError = validateAppConfig(fromDraft(draft))
-  const dirty = JSON.stringify(fromDraft(draft)) !== JSON.stringify(stored)
+  const commissionParsed = parseCommissionPercent(draft.commission)
+  const nextValues = fromDraft(draft)
+  const validationError = commissionParsed.error ?? validateAppConfig(nextValues)
+  const dirty =
+    commissionParsed.value !== stored.commission_rate ||
+    nextValues.default_search_radius_km !== stored.default_search_radius_km ||
+    nextValues.hold_expiry_minutes !== stored.hold_expiry_minutes
 
   function update(patch: Partial<Draft>) {
     setSaved(false)
@@ -48,10 +71,11 @@ function ConfigForm({ stored }: { stored: AppConfigValues }) {
   }
 
   async function handleSave() {
+    if (validationError) return
     setActionError(null)
     setSaved(false)
     try {
-      await mutation.mutateAsync(fromDraft(draft))
+      await mutation.mutateAsync(nextValues)
       setSaved(true)
     } catch (error) {
       setActionError(getErrorMessage(error))
@@ -85,21 +109,21 @@ function ConfigForm({ stored }: { stored: AppConfigValues }) {
                 <Coins className="size-5" />
               </span>
               <div>
-                <CardTitle>Commission</CardTitle>
-                <p className="mt-1 text-sm text-muted-foreground">Rate between 0 and 1</p>
+                <CardTitle>Base commission (%)</CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">Default for all venues</p>
               </div>
             </div>
           </CardHeader>
           <CardContent className="grid gap-2 pt-5">
-            <Label htmlFor="commission">commission_rate</Label>
+            <Label htmlFor="commission">Base commission (%)</Label>
             <Input
               id="commission"
               name="commission_rate"
               type="number"
               inputMode="decimal"
-              step="0.01"
+              step="any"
               min="0"
-              max="1"
+              max="100"
               value={draft.commission}
               onChange={(event) => update({ commission: event.target.value })}
             />
