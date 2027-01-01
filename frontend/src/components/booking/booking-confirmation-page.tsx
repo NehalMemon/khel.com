@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { CheckCircle2, Clock3, Copy, Mail, ShieldCheck, XCircle } from "lucide-react"
+import { CalendarDays, CheckCircle2, Clock3, Copy, Mail, MapPin, ShieldCheck, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
@@ -10,7 +10,7 @@ import { Notice } from "@/components/app/notice"
 import { StatusBadge } from "@/components/app/status-badge"
 import { useAuth } from "@/components/auth/auth-provider"
 import { useCustomerBookingByRef } from "@/hooks/use-customer-data"
-import { formatCurrency, formatDateTime } from "@/lib/utils"
+import { formatCurrency, formatDateTimePKT, formatSlotWindowPKT } from "@/lib/utils"
 
 /** How often to re-read the booking while the payment is still settling. */
 const POLL_INTERVAL_MS = 2_000
@@ -97,31 +97,66 @@ export function BookingConfirmationPage({ bookingRef }: { bookingRef: string }) 
   }
 
   const paid = booking.payment_status === "paid"
-  const active = booking.status === "confirmed" || booking.status === "completed"
-  const confirmed = paid && active
-  const awaitingPayment = pending && active && !timedOut
-  const stillConfirming = pending && timedOut
+  const isRefundRequired = Boolean(booking.needs_refund)
+  const isNoShow = booking.status === "no_show"
+  const isExpired = booking.status === "expired"
+  const isCancelled =
+    booking.status === "cancelled_by_customer" || booking.status === "cancelled_by_venue"
+  const active =
+    booking.status === "confirmed" ||
+    booking.status === "checked_in" ||
+    booking.status === "completed"
+  const confirmed = !isRefundRequired && paid && active
+  const awaitingPayment =
+    !isRefundRequired && pending && (booking.status === "pending" || active) && !timedOut
+  const stillConfirming = !isRefundRequired && pending && timedOut
 
-  const Icon = confirmed ? CheckCircle2 : stillConfirming ? Clock3 : awaitingPayment ? Clock3 : XCircle
+  const Icon = confirmed
+    ? CheckCircle2
+    : isRefundRequired || isNoShow || isExpired || awaitingPayment || stillConfirming
+      ? Clock3
+      : XCircle
   const iconClass = confirmed
     ? "bg-accent text-accent-foreground shadow-accent/20"
-    : awaitingPayment || stillConfirming
+    : isNoShow || isExpired || isRefundRequired || awaitingPayment || stillConfirming
       ? "bg-warning/10 text-warning-foreground"
       : "bg-destructive/10 text-destructive"
-  const heading = confirmed
-    ? "Booking confirmed."
-    : awaitingPayment
-      ? "Payment is processing."
-      : stillConfirming
-        ? "Still confirming your payment."
-        : "This booking is not confirmed."
-  const description = confirmed
-    ? "Keep this reference handy when you arrive at the venue. This page is safe to refresh and will not create another booking."
-    : awaitingPayment
-      ? "We are waiting for the payment provider to confirm this booking. This page refreshes automatically — no need to reload."
-      : stillConfirming
-        ? "This is taking longer than usual. Your payment may still be settling; check My bookings in a little while before trying again."
-        : "Review the current booking and payment states below before making any changes."
+  const heading = isRefundRequired
+    ? "Flagged for refund."
+    : confirmed
+      ? "Booking confirmed."
+      : isNoShow
+        ? "Marked as no-show."
+        : isExpired
+          ? "Booking expired."
+          : isCancelled
+            ? "Booking cancelled."
+            : awaitingPayment
+              ? "Payment is processing."
+              : stillConfirming
+                ? "Still confirming your payment."
+                : "This booking is not confirmed."
+  const description = isRefundRequired
+    ? "Your payment arrived after this slot was already taken. Do not travel to the venue — our team will process your refund."
+    : confirmed
+      ? "Keep this reference handy when you arrive at the venue. This page is safe to refresh and will not create another booking."
+      : isNoShow
+        ? paid
+          ? "The 15-minute check-in window passed without check-in. Payment was received for this slot."
+          : "The 15-minute check-in window passed without check-in."
+        : isExpired
+          ? "The hold ended before payment was completed, so this slot was released."
+          : isCancelled
+            ? "This booking has been cancelled and is no longer active."
+            : awaitingPayment
+              ? "We are waiting for the payment provider to confirm this booking. This page refreshes automatically — no need to reload."
+              : stillConfirming
+                ? "This is taking longer than usual. Your payment may still be settling; check My bookings in a little while before trying again."
+                : "Review the current booking and payment states below before making any changes."
+  const resourceLabel =
+    booking.room_name && booking.resource_name
+      ? `${booking.room_name} · ${booking.resource_name}`
+      : booking.resource_name || (booking.booking_source === "walk_in" ? "Walk-in booking" : "Venue resource")
 
   return (
     <main className="mx-auto flex max-w-2xl flex-col items-center px-4 py-16 text-center sm:px-6 sm:py-24">
@@ -149,25 +184,42 @@ export function BookingConfirmationPage({ bookingRef }: { bookingRef: string }) 
               {copied ? "Copied" : <Copy />}
             </Button>
           </div>
-          <div className="mt-5 grid gap-3 text-sm text-muted-foreground sm:grid-cols-3">
-            <span className="inline-flex items-center gap-2">
-              <Mail className="size-4" />
+          <div className="mt-4 space-y-2 rounded-xl border border-border bg-background p-4">
+            <p className="flex items-center gap-2 text-sm font-bold text-foreground">
+              <MapPin className="size-4 shrink-0 text-primary" />
+              <span>{booking.venue_name || "Venue"}</span>
+            </p>
+            <p className="pl-6 text-sm text-muted-foreground">{resourceLabel}</p>
+            <p className="flex items-center gap-2 pt-1 text-sm font-semibold tabular-nums text-foreground">
+              <CalendarDays className="size-4 shrink-0 text-primary" />
+              <span>{formatSlotWindowPKT(booking.start_time, booking.end_time)}</span>
+            </p>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <Mail className="size-3.5" />
               Account-owned record
             </span>
-            <span className="inline-flex items-center gap-2">
-              <ShieldCheck className="size-4" />
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5" />
               {formatCurrency(booking.total_charged)} charged
             </span>
-            <span className="inline-flex items-center gap-2">
-              <Clock3 className="size-4" />
-              {formatDateTime(booking.created_at)}
+            <span className="inline-flex items-center gap-1.5 tabular-nums">
+              <Clock3 className="size-3.5" />
+              Booked on {formatDateTimePKT(booking.created_at)}
             </span>
           </div>
         </CardContent>
       </Card>
 
       <Notice
-        tone={confirmed ? "info" : awaitingPayment || stillConfirming ? "warning" : "error"}
+        tone={
+          confirmed
+            ? "info"
+            : isNoShow || isExpired || isRefundRequired || awaitingPayment || stillConfirming
+              ? "warning"
+              : "error"
+        }
         title="Need to make a change?"
         className="mt-6 w-full text-left"
       >

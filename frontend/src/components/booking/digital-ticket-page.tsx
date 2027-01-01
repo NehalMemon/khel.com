@@ -24,32 +24,25 @@ import { Notice } from "@/components/app/notice"
 import { QrCodeSvg } from "@/components/app/qr-code-svg"
 import { StatusBadge } from "@/components/app/status-badge"
 import { normalizeError } from "@/lib/errors"
-import { buildCheckInUrl, fetchBookingTicket } from "@/lib/queries/tickets"
-import { formatCurrency } from "@/lib/utils"
+import { fetchBookingTicket } from "@/lib/queries/tickets"
+import { formatCurrency, formatDateTimePKT, formatSlotWindowPKT } from "@/lib/utils"
 
-function formatSlotWindow(startIso: string | null, endIso: string | null): string {
-  if (!startIso) return "Flexible / Walk-in"
-  const start = new Date(startIso)
-  if (Number.isNaN(start.getTime())) return "Scheduled"
-  const datePart = start.toLocaleDateString("en-PK", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  })
-  const startPart = start.toLocaleTimeString("en-PK", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  })
-  if (!endIso) return `${datePart} · ${startPart}`
-  const end = new Date(endIso)
-  if (Number.isNaN(end.getTime())) return `${datePart} · ${startPart}`
-  const endPart = end.toLocaleTimeString("en-PK", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  })
-  return `${datePart} · ${startPart} – ${endPart}`
+function getHeaderStatusPill(status: string): { label: string; className: string } {
+  switch (status) {
+    case "checked_in":
+      return { label: "Checked In", className: "bg-white/95 text-[#6f1353] shadow-sm" }
+    case "confirmed":
+      return { label: "Confirmed", className: "bg-white/95 text-[#6f1353] shadow-sm" }
+    case "completed":
+      return { label: "Completed", className: "bg-white/95 text-emerald-800 shadow-sm" }
+    case "no_show":
+      return { label: "No Show", className: "bg-white/95 text-amber-800 shadow-sm" }
+    default:
+      return {
+        label: status.replaceAll("_", " ").replace(/\b\w/g, (char) => char.toUpperCase()),
+        className: "bg-white/95 text-foreground shadow-sm",
+      }
+  }
 }
 
 function formatTimer(targetIso: string | null, nowMs: number): { label: string; tone: string } | null {
@@ -170,7 +163,10 @@ export function DigitalTicketPage({ bookingId }: { bookingId: string }) {
   }
 
   const isCheckedIn = ticket.status === "checked_in" || Boolean(ticket.checkedInAt)
-  const checkInUrl = buildCheckInUrl(ticket.venueQrToken)
+  const headerStatus = getHeaderStatusPill(
+    isCheckedIn && ticket.status === "confirmed" ? "checked_in" : ticket.status,
+  )
+  const checkInCode = ticket.checkInCode?.trim().toUpperCase() || null
   const liveTimer = isCheckedIn ? formatTimer(ticket.endTime, nowMs) : null
   const startMs = ticket.startTime ? Date.parse(ticket.startTime) : NaN
   const inSelfCheckInWindow =
@@ -230,7 +226,11 @@ export function DigitalTicketPage({ bookingId }: { bookingId: string }) {
               </p>
             </div>
             <div className="flex flex-col items-end gap-1.5">
-              <StatusBadge status={isCheckedIn && ticket.status === "confirmed" ? "checked_in" : ticket.status} />
+              <span
+                className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold tracking-wide ${headerStatus.className}`}
+              >
+                {headerStatus.label}
+              </span>
               {ticket.checkInMethod ? (
                 <Badge className="bg-white/20 text-[10px] font-semibold text-white hover:bg-white/20">
                   {ticket.checkInMethod === "qr_self" ? "QR Self Check-In" : "Staff Override"}
@@ -267,7 +267,10 @@ export function DigitalTicketPage({ bookingId }: { bookingId: string }) {
                 Date &amp; Time Slot
               </p>
               <p className="mt-1 text-sm font-semibold tabular-nums">
-                {formatSlotWindow(ticket.startTime, ticket.endTime)}
+                {formatSlotWindowPKT(ticket.startTime, ticket.endTime)}
+              </p>
+              <p className="mt-1 text-[11px] tabular-nums text-muted-foreground">
+                Booked on {formatDateTimePKT(ticket.createdAt)}
               </p>
             </div>
           </div>
@@ -294,24 +297,25 @@ export function DigitalTicketPage({ bookingId }: { bookingId: string }) {
             </div>
           ) : null}
 
-          {/* QR Code & 6-Char Code Fallback */}
+          {/* 6-Char Check-In Code + Matching QR Code */}
           <div className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-[#a21c78]/40 bg-[#a21c78]/[0.04] p-5 text-center">
-            <QrCodeSvg
-              value={checkInUrl}
-              size={184}
-              ariaLabel={`Check-in QR code for ${ticket.venueName}`}
-            />
-            <div className="space-y-1">
+            {checkInCode ? (
+              <QrCodeSvg
+                value={checkInCode}
+                size={184}
+                ariaLabel={`Check-in code QR for booking ${ticket.bookingRef}`}
+              />
+            ) : null}
+            <div className="space-y-1.5">
               <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-foreground">
                 <KeyRound className="size-3.5 text-[#a21c78]" />
-                Backup Check-In Code
+                Check-In Code
               </p>
               <div className="inline-flex rounded-lg border border-[#a21c78]/35 bg-card px-4 py-1.5 font-mono text-xl font-black tracking-[0.25em] text-[#a21c78] dark:text-[#F0ABDC]">
-                {ticket.checkInCode || "------"}
+                {checkInCode || "------"}
               </div>
               <p className="max-w-xs text-[11px] text-muted-foreground">
-                Scan the printed QR at the venue desk (opens 15 min before start) or share this
-                6-character code with staff.
+                Staff can scan this QR or enter the code.
               </p>
             </div>
 

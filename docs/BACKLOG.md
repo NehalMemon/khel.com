@@ -23,6 +23,7 @@ Source: static code audit of 2026-12-31. Confirm each bug by reproducing it befo
 - [ ] Show venue name, resource and slot time in My Bookings
 - [ ] Owner booking cards should show the booking date and customer name
 - [ ] Time extension (`+15m/+30m/+60m`) does not check overlapping bookings or charge for the extra time
+- [ ] Decide whether staff can check in a late customer before the slot ends
 - [ ] Send a booking confirmation (email or notification)
 - [ ] **Simpler booking screen:** choose date, then resource, then time, then see a summary.
 - [ ] **Squad hold ("Hold for squad"):**

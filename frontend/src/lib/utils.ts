@@ -203,3 +203,58 @@ export function getPasswordStrength(password: string): {
 }
 
 export const MIN_PASSWORD_LENGTH = 8
+
+export const PKT_TIME_ZONE = "Asia/Karachi"
+
+/** Formats a booking slot's date and start-end time explicitly in Pakistan time (PKT). */
+export function formatSlotWindowPKT(
+  startIso: string | null | undefined,
+  endIso?: string | null | undefined,
+): string {
+  if (!startIso) return "Flexible / Walk-in"
+  const start = new Date(startIso)
+  if (Number.isNaN(start.getTime())) return "Scheduled"
+  const datePart = start.toLocaleDateString("en-PK", {
+    timeZone: PKT_TIME_ZONE,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  })
+  const startPart = start.toLocaleTimeString("en-PK", {
+    timeZone: PKT_TIME_ZONE,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  })
+  if (!endIso) return `${datePart} · ${startPart} PKT`
+  const end = new Date(endIso)
+  if (Number.isNaN(end.getTime())) return `${datePart} · ${startPart} PKT`
+  const endPart = end.toLocaleTimeString("en-PK", {
+    timeZone: PKT_TIME_ZONE,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  })
+  return `${datePart} · ${startPart} – ${endPart} PKT`
+}
+
+/** Formats a timestamp explicitly in Pakistan time (PKT). */
+export function formatDateTimePKT(value: string | null | undefined): string {
+  if (!value) return "—"
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value
+  const datePart = parsed.toLocaleDateString("en-PK", {
+    timeZone: PKT_TIME_ZONE,
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  })
+  const timePart = parsed.toLocaleTimeString("en-PK", {
+    timeZone: PKT_TIME_ZONE,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  })
+  return `${datePart} · ${timePart} PKT`
+}

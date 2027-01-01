@@ -22,6 +22,7 @@ import { AppError, fetchJson, invokeEdgeFunction, normalizeError } from "@/lib/e
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase-browser"
 import type { PartnerPermission } from "@/lib/partner-permissions"
 import {
+  formatDateTimePKT,
   getErrorMessage,
   readVenueImages,
   withVenueImages,
@@ -44,7 +45,7 @@ function isMissingColumnError(error: { message?: string } | null, column: string
 }
 const slotFields = "id, court_id, date, start_time, end_time, status, held_by, held_until"
 const partnerBookingFields =
-  "id, booking_ref, booking_source, check_in_code, check_in_method, checked_in_at, checked_in_by, slot_id, resource_id, venue_id, status, payment_status, needs_refund, refund_reason, total_charged, venue_payout_amount, start_time, end_time, created_at, updated_at"
+  "id, booking_ref, booking_source, customer_id, check_in_method, checked_in_at, checked_in_by, slot_id, resource_id, venue_id, status, payment_status, needs_refund, refund_reason, total_charged, venue_payout_amount, start_time, end_time, created_at, updated_at"
 
 export type VenueWithResources = VenueRow & { resources: ResourceRow[] }
 /** @deprecated Pre-migration alias kept so older imports keep compiling. */
@@ -52,11 +53,31 @@ export type VenueWithCourts = VenueWithResources
 export type PublicSlotRow = Omit<SlotRow, "held_by" | "held_until">
 export type PartnerBookingRow = Omit<
   BookingRow,
-  "customer_id" | "payment_gateway_ref" | "commission_amount_snapshot"
+  "payment_gateway_ref" | "commission_amount_snapshot" | "check_in_code"
 > & {
   customer_name?: string | null
   customer_phone?: string | null
 }
+
+export interface VerifiedCheckInPreview {
+  id: string
+  booking_ref: string
+  venue_id: string
+  resource_id: string | null
+  customer_name: string | null
+  customer_phone: string | null
+  start_time: string | null
+  end_time: string | null
+  total_charged: number
+  status: BookingStatus
+  payment_status: BookingRow["payment_status"]
+  checked_in_at: string | null
+  check_in_method: string | null
+}
+
+export type VerifyOnlineCheckInResult =
+  | { ok: true; booking: VerifiedCheckInPreview }
+  | { ok: false; status: number; code: string; error: string }
 
 /** Venue-owner-writable columns. `status` is intentionally excluded. */
 export type PartnerVenueValues = Omit<VenueInsert, "owner_id" | "status">
@@ -384,6 +405,35 @@ export async function setOwnerSlotStatus(
 /* Bookings                                                                    */
 /* -------------------------------------------------------------------------- */
 
+async function hydratePartnerBookingProfiles(
+  rows: PartnerBookingRow[],
+): Promise<PartnerBookingRow[]> {
+  const customerIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.customer_id)
+        .filter((cid): cid is string => typeof cid === "string" && cid.length > 0),
+    ),
+  )
+  if (customerIds.length === 0) return rows
+  const { data: profiles } = await getSupabaseBrowserClient()
+    .from("profiles")
+    .select("id, name, phone")
+    .in("id", customerIds)
+  const profileMap = new Map(
+    (profiles ?? []).map((p) => [p.id, { name: p.name, phone: p.phone }]),
+  )
+  return rows.map((row) => {
+    const profile = row.customer_id ? profileMap.get(row.customer_id) : undefined
+    const rawPhone = profile?.phone ?? null
+    return {
+      ...row,
+      customer_name: profile?.name?.trim() || null,
+      customer_phone: rawPhone && !rawPhone.startsWith("pending-") ? rawPhone : null,
+    }
+  })
+}
+
 export async function fetchBookingsForVenues(venueIds: string[]): Promise<PartnerBookingRow[]> {
   const validIds = venueIds.filter((id) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
@@ -395,7 +445,7 @@ export async function fetchBookingsForVenues(venueIds: string[]): Promise<Partne
     .in("venue_id", validIds)
     .order("created_at", { ascending: false })
   handleError(error)
-  return (data ?? []) as PartnerBookingRow[]
+  return hydratePartnerBookingProfiles((data ?? []) as PartnerBookingRow[])
 }
 
 export async function fetchOwnedBookings(ownerId: string): Promise<PartnerBookingRow[]> {
@@ -818,10 +868,11 @@ export async function fetchVenueBookings(
   // start_time window below.
   const dayStart = `${date}T00:00:00`
   const dayEnd = `${date}T23:59:59`
-  return ((data ?? []) as PartnerBookingRow[]).filter((booking) => {
+  const filtered = ((data ?? []) as PartnerBookingRow[]).filter((booking) => {
     if (!booking.start_time) return false
     return booking.start_time >= dayStart && booking.start_time <= dayEnd
   })
+  return hydratePartnerBookingProfiles(filtered)
 }
 
 export type WalkInBookingValues = {
@@ -852,6 +903,7 @@ export async function createWalkInBooking(
     .from("bookings")
     .insert({
       booking_ref: `KHEL-W-${suffix}`,
+      booking_source: "walk_in",
       customer_id: ownerId,
       venue_id: values.venueId,
       resource_id: values.resourceId,
@@ -903,6 +955,101 @@ export function cancelBookingByVenue(bookingId: string): Promise<PartnerBookingR
   return setBookingStatus(bookingId, "cancelled_by_venue", ["pending", "confirmed", "checked_in"])
 }
 
+export interface CheckInEligibilityFields {
+  booking_ref: string
+  booking_source: string | null
+  status: BookingStatus
+  payment_status: BookingRow["payment_status"]
+  needs_refund?: boolean | null
+  checked_in_at: string | null
+}
+
+/** Returns a user-facing reason if a booking cannot be checked in by staff, or null when eligible. */
+export function getCheckInBlockReason(
+  booking: CheckInEligibilityFields,
+): { message: string; httpStatus: number } | null {
+  if (booking.booking_source !== "walk_in" && booking.payment_status !== "paid") {
+    return {
+      message: "Payment has not been completed for this online booking.",
+      httpStatus: 400,
+    }
+  }
+  if (booking.needs_refund) {
+    return {
+      message: "This booking is flagged for refund and cannot be checked in.",
+      httpStatus: 400,
+    }
+  }
+  if (booking.status === "checked_in" || Boolean(booking.checked_in_at)) {
+    const checkedAt = booking.checked_in_at ? ` (${formatDateTimePKT(booking.checked_in_at)})` : ""
+    return {
+      message: `Booking ${booking.booking_ref} is already checked in${checkedAt}.`,
+      httpStatus: 409,
+    }
+  }
+  if (booking.status === "no_show") {
+    return {
+      message: `Booking ${booking.booking_ref} cannot be checked in — it was marked as no-show (check-in window passed).`,
+      httpStatus: 409,
+    }
+  }
+  if (booking.status === "completed") {
+    return {
+      message: `Booking ${booking.booking_ref} is already completed.`,
+      httpStatus: 409,
+    }
+  }
+  if (booking.status === "cancelled_by_customer" || booking.status === "cancelled_by_venue") {
+    return {
+      message: `Booking ${booking.booking_ref} was cancelled and cannot be checked in.`,
+      httpStatus: 409,
+    }
+  }
+  if (booking.status === "expired") {
+    return {
+      message: `Booking ${booking.booking_ref} expired and cannot be checked in.`,
+      httpStatus: 409,
+    }
+  }
+  if (booking.status !== "confirmed") {
+    return {
+      message: `Booking ${booking.booking_ref} cannot be checked in (status: ${booking.status.replaceAll("_", " ")}).`,
+      httpStatus: 409,
+    }
+  }
+  return null
+}
+
+export async function verifyOnlineBookingCheckIn(input: {
+  venueId: string
+  code: string
+  confirm: boolean
+}): Promise<VerifyOnlineCheckInResult> {
+  requireConfigured()
+  const supabase = getSupabaseBrowserClient()
+  const { data, error } = await supabase.rpc("verify_online_booking_check_in" as never, {
+    p_venue_id: input.venueId,
+    p_code: input.code.trim().toUpperCase(),
+    p_confirm: input.confirm,
+  } as never)
+  if (error) {
+    throw normalizeError(error, {
+      source: "supabase_db",
+      operation: "verify_online_booking_check_in",
+    })
+  }
+  const result = data as unknown as VerifyOnlineCheckInResult | null
+  if (!result || typeof result !== "object" || typeof result.ok !== "boolean") {
+    return {
+      ok: false,
+      status: 500,
+      code: "invalid_response",
+      error: "Unexpected response from check-in verification.",
+    }
+  }
+  return result
+}
+
 export async function checkInBooking(input: {
   bookingId: string
   checkInCode?: string | null
@@ -910,24 +1057,73 @@ export async function checkInBooking(input: {
   method?: "staff_code" | "staff_manual"
 }): Promise<PartnerBookingRow> {
   requireConfigured()
-  let query = getSupabaseBrowserClient()
+  const supabase = getSupabaseBrowserClient()
+
+  const { data, error } = await supabase
     .from("bookings")
     .update({
       status: "checked_in",
       checked_in_at: new Date().toISOString(),
       checked_in_by: input.checkedInBy ?? null,
-      check_in_method: input.method ?? (input.checkInCode ? "staff_code" : "staff_manual"),
+      check_in_method: input.method ?? "staff_manual",
     })
     .eq("id", input.bookingId)
-    .in("status", ["confirmed", "pending"])
+    .eq("booking_source", "walk_in")
+    .eq("status", "confirmed")
+    .select(partnerBookingFields)
+    .maybeSingle()
 
-  if (input.checkInCode && input.checkInCode.trim()) {
-    query = query.eq("check_in_code", input.checkInCode.trim().toUpperCase())
+  if (error) {
+    handleError(error)
+  }
+  if (data) {
+    return data as PartnerBookingRow
   }
 
-  const { data, error } = await query.select(partnerBookingFields).single()
-  handleError(error)
-  return data as PartnerBookingRow
+  const { data: current } = await supabase
+    .from("bookings")
+    .select("booking_ref, booking_source, status, payment_status, needs_refund, checked_in_at")
+    .eq("id", input.bookingId)
+    .maybeSingle()
+
+  if (current) {
+    if (current.booking_source !== "walk_in") {
+      throw normalizeError(
+        "Online bookings can only be checked in with the customer's check-in code or player self-check-in.",
+        {
+          source: "supabase_db",
+          operation: "check_in_booking",
+          httpStatus: 403,
+          log: false,
+        },
+      )
+    }
+    const reason = getCheckInBlockReason(current as CheckInEligibilityFields)
+    if (reason) {
+      throw normalizeError(reason.message, {
+        source: "supabase_db",
+        operation: "check_in_booking",
+        httpStatus: reason.httpStatus,
+        log: false,
+      })
+    }
+    throw normalizeError(
+      "This booking could not be checked in. You may not have permission for this branch.",
+      {
+        source: "supabase_db",
+        operation: "check_in_booking",
+        httpStatus: 403,
+        log: false,
+      },
+    )
+  }
+
+  throw normalizeError("This booking could not be found.", {
+    source: "supabase_db",
+    operation: "check_in_booking",
+    httpStatus: 404,
+    log: false,
+  })
 }
 
 export async function extendBookingEndTime(input: {

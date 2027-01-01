@@ -43,6 +43,7 @@ import { formatExportTimestamp, type ExportColumn } from "@/lib/export-data"
 import { StatusBadge } from "@/components/app/status-badge"
 import { useAuth } from "@/components/auth/auth-provider"
 import { BranchSelector } from "@/components/partner/branch-selector"
+import { QrScannerDialog } from "@/components/partner/qr-scanner-dialog"
 import { VenueQrModal } from "@/components/partner/venue-qr-modal"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { processBookingLifecycleSweeps } from "@/lib/queries/tickets"
@@ -68,8 +69,16 @@ import {
   type WalkInDuration,
 } from "@/lib/partner-occupancy"
 import type { ResourceRow } from "@/lib/database.types"
-import { cn, formatCurrency, formatDateTime } from "@/lib/utils"
-import type { PartnerBookingRow } from "@/lib/queries/partner"
+import { cn, formatCurrency, formatDateTime, formatSlotWindowPKT } from "@/lib/utils"
+import {
+  verifyOnlineBookingCheckIn,
+  type PartnerBookingRow,
+  type VerifiedCheckInPreview,
+} from "@/lib/queries/partner"
+
+type CheckInDialogTarget = (PartnerBookingRow | VerifiedCheckInPreview) & {
+  booking_source?: string | null
+}
 
 type BookingTypeFilter = "all" | "online" | "walk_in"
 type BookingStatusFilter =
@@ -242,7 +251,10 @@ export function PartnerBookingsPage() {
   const [statusFilter, setStatusFilter] = useState<BookingStatusFilter>("all")
   const [quickCode, setQuickCode] = useState("")
   const [quickCodeError, setQuickCodeError] = useState<AppError | null>(null)
-  const [checkInTarget, setCheckInTarget] = useState<PartnerBookingRow | null>(null)
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [lookingUpCode, setLookingUpCode] = useState(false)
+  const [pendingCheckInCode, setPendingCheckInCode] = useState<string | null>(null)
+  const [checkInTarget, setCheckInTarget] = useState<CheckInDialogTarget | null>(null)
   const [checkInMethod, setCheckInMethod] = useState<"staff_code" | "staff_manual">("staff_manual")
   const [checkInError, setCheckInError] = useState<AppError | null>(null)
   const [qrModalOpen, setQrModalOpen] = useState(false)
@@ -677,13 +689,11 @@ export function PartnerBookingsPage() {
       return false
     if (searchValue) {
       const venueName = venueNames.get(booking.venue_id)?.toLowerCase() ?? ""
-      const code = (booking.check_in_code ?? "").toLowerCase()
       const customerName = (booking.customer_name ?? "").toLowerCase()
       const customerPhone = (booking.customer_phone ?? "").toLowerCase()
       if (
         !booking.booking_ref.toLowerCase().includes(searchValue) &&
         !venueName.includes(searchValue) &&
-        !code.includes(searchValue) &&
         !customerName.includes(searchValue) &&
         !customerPhone.includes(searchValue)
       ) {
@@ -727,12 +737,29 @@ export function PartnerBookingsPage() {
     return Number.isFinite(ts) && ts >= startOfTodayMs
   }).length
 
-  function handleQuickCodeLookup() {
+  async function lookupBookingByCode(rawCode: string, source: "typed" | "scanned") {
     setQuickCodeError(null)
-    const normalized = quickCode.trim().toUpperCase()
+    if (lookingUpCode) return
+    const normalized = rawCode.trim().toUpperCase()
     if (normalized.length !== 6) {
       setQuickCodeError(
-        normalizeError("Enter a 6-character check-in code.", {
+        normalizeError(
+          source === "scanned"
+            ? "Scanned QR code is not a valid 6-character check-in code."
+            : "Enter a 6-character check-in code.",
+          {
+            source: "ui",
+            operation: "quick_check_in_lookup",
+            httpStatus: 400,
+            log: false,
+          },
+        ),
+      )
+      return
+    }
+    if (!activeVenue || isCombinedView || isLocalBranch(activeVenue.id)) {
+      setQuickCodeError(
+        normalizeError("Select a specific branch before verifying a check-in code.", {
           source: "ui",
           operation: "quick_check_in_lookup",
           httpStatus: 400,
@@ -741,45 +768,50 @@ export function PartnerBookingsPage() {
       )
       return
     }
-    const found = bookings.find(
-      (b) => (b.check_in_code ?? "").toUpperCase() === normalized,
-    )
-    if (!found) {
+
+    setLookingUpCode(true)
+    try {
+      const result = await verifyOnlineBookingCheckIn({
+        venueId: activeVenue.id,
+        code: normalized,
+        confirm: false,
+      })
+      if (!result.ok) {
+        setQuickCodeError(
+          normalizeError(result.error, {
+            source: "supabase_db",
+            operation: "verify_online_booking_check_in",
+            httpStatus: result.status,
+            log: false,
+          }),
+        )
+        return
+      }
+      setCheckInError(null)
+      setCheckInMethod("staff_code")
+      setPendingCheckInCode(normalized)
+      setCheckInTarget({ ...result.booking, booking_source: "online" })
+    } catch (err) {
       setQuickCodeError(
-        normalizeError(`No booking found for code "${normalized}" in the selected branch.`, {
-          source: "ui",
-          operation: "quick_check_in_lookup",
-          httpStatus: 404,
-          log: false,
+        normalizeError(err, {
+          source: "supabase_db",
+          operation: "verify_online_booking_check_in",
         }),
       )
-      return
+    } finally {
+      setLookingUpCode(false)
     }
-    if (isUnpaidOnlineBooking(found)) {
-      setQuickCodeError(
-        normalizeError("Payment has not been completed for this online booking.", {
-          source: "ui",
-          operation: "quick_check_in_lookup",
-          httpStatus: 400,
-          log: false,
-        }),
-      )
-      return
-    }
-    if (found.needs_refund) {
-      setQuickCodeError(
-        normalizeError("This booking is flagged for refund and cannot be checked in.", {
-          source: "ui",
-          operation: "quick_check_in_lookup",
-          httpStatus: 400,
-          log: false,
-        }),
-      )
-      return
-    }
-    setCheckInError(null)
-    setCheckInMethod("staff_code")
-    setCheckInTarget(found)
+  }
+
+  function handleQuickCodeLookup() {
+    void lookupBookingByCode(quickCode, "typed")
+  }
+
+  function handleScannedCode(rawValue: string) {
+    setScannerOpen(false)
+    const normalized = rawValue.trim().toUpperCase()
+    setQuickCode(normalized.slice(0, 6))
+    void lookupBookingByCode(rawValue, "scanned")
   }
 
   async function handleConfirmCheckIn() {
@@ -788,14 +820,45 @@ export function PartnerBookingsPage() {
     setActionError(null)
     setPendingBookingId(checkInTarget.id)
     try {
-      await checkInMutation.mutateAsync({
-        bookingId: checkInTarget.id,
-        checkInCode: checkInMethod === "staff_code" ? checkInTarget.check_in_code : undefined,
-        checkedInBy: user?.id ?? null,
-        method: checkInMethod,
-      })
+      if (checkInMethod === "staff_code") {
+        if (!pendingCheckInCode) {
+          setCheckInError(
+            normalizeError("Enter or scan the customer's check-in code again.", {
+              source: "ui",
+              operation: "check_in_booking",
+              httpStatus: 400,
+              log: false,
+            }),
+          )
+          return
+        }
+        const result = await verifyOnlineBookingCheckIn({
+          venueId: checkInTarget.venue_id,
+          code: pendingCheckInCode,
+          confirm: true,
+        })
+        if (!result.ok) {
+          setCheckInError(
+            normalizeError(result.error, {
+              source: "supabase_db",
+              operation: "verify_online_booking_check_in",
+              httpStatus: result.status,
+              log: false,
+            }),
+          )
+          return
+        }
+        void bookingsQuery.refetch()
+      } else {
+        await checkInMutation.mutateAsync({
+          bookingId: checkInTarget.id,
+          checkedInBy: user?.id ?? null,
+          method: "staff_manual",
+        })
+      }
       const ref = checkInTarget.booking_ref
       setCheckInTarget(null)
+      setPendingCheckInCode(null)
       setQuickCode("")
       setNotice(`Checked in booking ${ref}.`)
     } catch (err) {
@@ -1185,11 +1248,29 @@ export function PartnerBookingsPage() {
               <Button
                 type="button"
                 size="sm"
+                disabled={lookingUpCode}
                 onClick={handleQuickCodeLookup}
                 className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
               >
-                <UserCheck className="size-3.5" />
+                {lookingUpCode ? (
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                ) : (
+                  <UserCheck className="size-3.5" />
+                )}
                 Verify
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setQuickCodeError(null)
+                  setScannerOpen(true)
+                }}
+                className="border-[#a21c78]/35 bg-card text-[#a21c78] hover:border-[#a21c78] hover:bg-[#a21c78]/10 dark:text-[#F0ABDC]"
+              >
+                <QrCode className="size-3.5" />
+                Scan QR
               </Button>
             </div>
           </CardContent>
@@ -1258,7 +1339,7 @@ export function PartnerBookingsPage() {
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search name, phone, ref, or code"
+            placeholder="Search name, phone, or booking ref"
             className="h-9 border-border bg-background pl-9 text-xs"
           />
         </div>
@@ -1441,10 +1522,15 @@ export function PartnerBookingsPage() {
           ))}
 
           {filteredBookings.map((booking) => {
+            const isWalkInSource = booking.booking_source === "walk_in"
             const isCheckedIn = booking.status === "checked_in" || Boolean(booking.checked_in_at)
             const isRefundRequired = Boolean(booking.needs_refund)
             const canMutateBooking = !isUnpaidOnlineBooking(booking) && !isRefundRequired
+            const startMs = booking.start_time ? Date.parse(booking.start_time) : NaN
+            const pastCheckInWindow =
+              !Number.isFinite(startMs) || nowMs > startMs + 15 * 60_000
             const canCheckIn =
+              isWalkInSource &&
               canOperateBookings &&
               canMutateBooking &&
               booking.status === "confirmed" &&
@@ -1452,7 +1538,9 @@ export function PartnerBookingsPage() {
             const canComplete =
               canOperateBookings &&
               canMutateBooking &&
-              (booking.status === "confirmed" || booking.status === "checked_in")
+              (isWalkInSource
+                ? booking.status === "confirmed" || booking.status === "checked_in"
+                : booking.status === "checked_in")
             const canExtend =
               canOperateBookings &&
               canMutateBooking &&
@@ -1462,7 +1550,8 @@ export function PartnerBookingsPage() {
               canOperateBookings &&
               canMutateBooking &&
               booking.status === "confirmed" &&
-              !booking.checked_in_at
+              !booking.checked_in_at &&
+              (isWalkInSource || pastCheckInWindow)
             const canCancel =
               canCancelBookings &&
               !isRefundRequired &&
@@ -1504,27 +1593,27 @@ export function PartnerBookingsPage() {
                         </Badge>
                       ) : null}
                     </div>
-                    {booking.check_in_code ? (
-                      <Badge className="bg-[#a21c78]/12 font-mono text-[10px] font-bold tracking-wider text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
-                        {booking.check_in_code}
-                      </Badge>
-                    ) : null}
                   </div>
 
                   <div>
                     <p className="truncate text-sm font-bold text-foreground">{resourceLabel}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">
+                    <p className="truncate text-[11px] font-medium text-foreground/85">
                       {booking.customer_name || booking.booking_ref}
+                      {booking.customer_name ? ` · ${booking.booking_ref}` : ""}
                       {booking.customer_phone ? ` · ${booking.customer_phone}` : ""}
-                      {isCombinedView ? ` · ${venueNames.get(booking.venue_id) ?? "Venue"}` : ""}
                     </p>
+                    {isCombinedView ? (
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {venueNames.get(booking.venue_id) ?? "Venue"}
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <span className="inline-flex items-center gap-1.5 tabular-nums text-muted-foreground">
                       <Clock className="size-3.5 shrink-0 text-[#a21c78]" />
-                      {booking.start_time && booking.end_time
-                        ? `${formatEndsAtLabel(booking.start_time)} – ${formatEndsAtLabel(booking.end_time)}`
+                      {booking.start_time
+                        ? formatSlotWindowPKT(booking.start_time, booking.end_time)
                         : formatDateTime(booking.created_at)}
                     </span>
                     <span className="text-sm font-bold tabular-nums text-foreground">
@@ -1671,10 +1760,16 @@ export function PartnerBookingsPage() {
                     <p className="mt-2 truncate text-sm font-semibold text-foreground">
                       {resourceLabel}
                     </p>
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+                    {booking.customer_name ? (
+                      <p className="truncate text-[11px] text-foreground/80">
+                        {booking.customer_name}
+                        {booking.customer_phone ? ` · ${booking.customer_phone}` : ""}
+                      </p>
+                    ) : null}
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="tabular-nums">
-                        {booking.start_time && booking.end_time
-                          ? `${formatEndsAtLabel(booking.start_time)} – ${formatEndsAtLabel(booking.end_time)}`
+                        {booking.start_time
+                          ? formatSlotWindowPKT(booking.start_time, booking.end_time)
                           : formatDateTime(booking.created_at)}
                       </span>
                       <span className="font-semibold tabular-nums text-foreground">
@@ -1695,6 +1790,7 @@ export function PartnerBookingsPage() {
         onOpenChange={(open) => {
           if (!open && pendingBookingId === null) {
             setCheckInTarget(null)
+            setPendingCheckInCode(null)
             setCheckInError(null)
           }
         }}
@@ -1715,11 +1811,6 @@ export function PartnerBookingsPage() {
                 <span className="font-mono font-bold text-foreground">
                   {checkInTarget.booking_ref}
                 </span>
-                {checkInTarget.check_in_code ? (
-                  <Badge className="bg-[#a21c78] font-mono text-[10px] font-bold tracking-widest text-white">
-                    {checkInTarget.check_in_code}
-                  </Badge>
-                ) : null}
               </div>
               <p className="font-medium text-foreground">
                 {(checkInTarget.resource_id && resourceNameById.get(checkInTarget.resource_id)) ||
@@ -1729,11 +1820,13 @@ export function PartnerBookingsPage() {
                 {checkInTarget.customer_name || "Guest"}
                 {checkInTarget.customer_phone ? ` · ${checkInTarget.customer_phone}` : ""}
               </p>
-              <div className="flex items-center justify-between border-t border-border/60 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
                 <span className="tabular-nums text-muted-foreground">
-                  {checkInTarget.start_time && checkInTarget.end_time
-                    ? `${formatEndsAtLabel(checkInTarget.start_time)} – ${formatEndsAtLabel(checkInTarget.end_time)}`
-                    : formatDateTime(checkInTarget.created_at)}
+                  {checkInTarget.start_time
+                    ? formatSlotWindowPKT(checkInTarget.start_time, checkInTarget.end_time)
+                    : "created_at" in checkInTarget
+                      ? formatDateTime(checkInTarget.created_at)
+                      : "Scheduled slot"}
                 </span>
                 <span className="font-bold tabular-nums text-foreground">
                   {formatCurrency(checkInTarget.total_charged)}
@@ -1755,6 +1848,7 @@ export function PartnerBookingsPage() {
               disabled={pendingBookingId !== null}
               onClick={() => {
                 setCheckInTarget(null)
+                setPendingCheckInCode(null)
                 setCheckInError(null)
               }}
             >
@@ -1781,6 +1875,13 @@ export function PartnerBookingsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Ticket QR Camera Scanner Modal */}
+      <QrScannerDialog
+        open={scannerOpen}
+        onOpenChange={setScannerOpen}
+        onScan={handleScannedCode}
+      />
 
       {/* Venue Static Check-In QR Poster Modal */}
       <VenueQrModal

@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { CalendarDays, CreditCard, ReceiptText, Ticket, XCircle } from "lucide-react"
+import { CalendarDays, CreditCard, MapPin, ReceiptText, Ticket, XCircle } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -10,7 +10,7 @@ import { Notice } from "@/components/app/notice"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { useAuth } from "@/components/auth/auth-provider"
 import { useCancelCustomerBookingMutation, useCustomerBookings } from "@/hooks/use-customer-data"
-import { formatCurrency, formatDateTime } from "@/lib/utils"
+import { formatCurrency, formatDateTimePKT, formatSlotWindowPKT } from "@/lib/utils"
 
 export function BookingsPage() {
   const { user } = useAuth()
@@ -39,6 +39,10 @@ export function BookingsPage() {
           const isPaid = booking.payment_status === "paid"
           const isWalkIn = booking.booking_source === "walk_in"
           const isRefundRequired = Boolean(booking.needs_refund)
+          const resourceLabel =
+            booking.room_name && booking.resource_name
+              ? `${booking.room_name} · ${booking.resource_name}`
+              : booking.resource_name || (isWalkIn ? "Walk-in booking" : "Venue resource")
           const hasTicket =
             !isRefundRequired &&
             (isPaid || isWalkIn) &&
@@ -53,12 +57,17 @@ export function BookingsPage() {
               <CardHeader className="border-b">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                   <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <ReceiptText className="size-4 text-primary" />
-                      {booking.booking_ref}
+                    <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
+                      <ReceiptText className="size-4 shrink-0 text-primary" />
+                      <span>{booking.venue_name || booking.booking_ref}</span>
+                      {booking.venue_name ? (
+                        <span className="font-mono text-xs font-medium text-muted-foreground">
+                          {booking.booking_ref}
+                        </span>
+                      ) : null}
                     </CardTitle>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Booked {formatDateTime(booking.created_at)}
+                    <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                      Booked on {formatDateTimePKT(booking.created_at)}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -72,10 +81,18 @@ export function BookingsPage() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="grid gap-4 pt-5 sm:grid-cols-3">
-                <div className="flex items-center gap-2 text-sm">
-                  <CalendarDays className="size-4 text-muted-foreground" />
-                  <span>{isWalkIn ? "Walk-in booking" : "Court booking"}</span>
+              <CardContent className="grid gap-4 pt-5 sm:grid-cols-[1fr_auto_auto] sm:items-center">
+                <div className="space-y-1.5 text-sm">
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <MapPin className="size-4 shrink-0 text-primary" />
+                    <span>{resourceLabel}</span>
+                  </div>
+                  <div className="flex items-center gap-2 font-semibold text-foreground">
+                    <CalendarDays className="size-4 shrink-0 text-primary" />
+                    <span className="tabular-nums">
+                      {formatSlotWindowPKT(booking.start_time, booking.end_time)}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 text-sm">
                   <CreditCard className="size-4 text-muted-foreground" />

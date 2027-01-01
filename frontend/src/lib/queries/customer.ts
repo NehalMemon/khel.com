@@ -30,7 +30,11 @@ export type PublicSlotRow = Omit<SlotRow, "held_by" | "held_until">
 export type CustomerBookingRow = Omit<
   BookingRow,
   "payment_gateway_ref" | "venue_payout_amount" | "commission_amount_snapshot"
->
+> & {
+  venue_name?: string | null
+  resource_name?: string | null
+  room_name?: string | null
+}
 export type BookingActionRow = Omit<
   BookingRow,
   "customer_id" | "payment_gateway_ref" | "venue_payout_amount" | "commission_amount_snapshot"
@@ -354,6 +358,58 @@ export async function holdResourceTime(params: {
 /* Bookings                                                                     */
 /* -------------------------------------------------------------------------- */
 
+async function hydrateCustomerBookingDetails(
+  rows: CustomerBookingRow[],
+): Promise<CustomerBookingRow[]> {
+  if (rows.length === 0) return rows
+  const client = getSupabaseBrowserClient()
+  const venueIds = Array.from(new Set(rows.map((r) => r.venue_id).filter(Boolean)))
+  const resourceIds = Array.from(new Set(rows.map((r) => r.resource_id).filter(Boolean)))
+
+  const [venuesRes, resourcesRes] = await Promise.all([
+    venueIds.length > 0
+      ? client.from("venues").select("id, name").in("id", venueIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
+    resourceIds.length > 0
+      ? client.from("resources").select("id, name, parent_id").in("id", resourceIds)
+      : Promise.resolve({
+          data: [] as Array<{ id: string; name: string; parent_id: string | null }>,
+        }),
+  ])
+
+  const venueNameMap = new Map((venuesRes.data ?? []).map((v) => [v.id, v.name]))
+  const resourceRows = resourcesRes.data ?? []
+  const resourceMap = new Map(resourceRows.map((r) => [r.id, r]))
+  const parentIds = Array.from(
+    new Set(
+      resourceRows
+        .map((r) => r.parent_id)
+        .filter((pid): pid is string => typeof pid === "string" && pid.length > 0),
+    ),
+  )
+
+  const parentNameMap = new Map<string, string>()
+  if (parentIds.length > 0) {
+    const { data: parents } = await client
+      .from("resources")
+      .select("id, name")
+      .in("id", parentIds)
+    for (const p of parents ?? []) {
+      parentNameMap.set(p.id, p.name)
+    }
+  }
+
+  return rows.map((row) => {
+    const resource = resourceMap.get(row.resource_id)
+    return {
+      ...row,
+      venue_name: venueNameMap.get(row.venue_id) ?? null,
+      resource_name: resource?.name ?? null,
+      room_name: resource?.parent_id ? (parentNameMap.get(resource.parent_id) ?? null) : null,
+    }
+  })
+}
+
 export async function fetchCustomerBookings(userId: string): Promise<CustomerBookingRow[]> {
   if (!isSupabaseConfigured()) return []
   const { data, error } = await getSupabaseBrowserClient()
@@ -362,7 +418,7 @@ export async function fetchCustomerBookings(userId: string): Promise<CustomerBoo
     .eq("customer_id", userId)
     .order("created_at", { ascending: false })
   handleError(error)
-  return (data ?? []) as CustomerBookingRow[]
+  return hydrateCustomerBookingDetails((data ?? []) as CustomerBookingRow[])
 }
 
 /**
@@ -383,7 +439,9 @@ export async function fetchCustomerBookingByRef(
     .eq("booking_ref", bookingRef)
     .maybeSingle()
   handleError(error)
-  return (data ?? null) as CustomerBookingRow | null
+  if (!data) return null
+  const [hydrated] = await hydrateCustomerBookingDetails([data as CustomerBookingRow])
+  return hydrated ?? null
 }
 
 async function setBookingStatus(

@@ -98,13 +98,13 @@ export async function fetchBookingTicket(bookingId: string): Promise<BookingTick
   const { data: booking, error: bookingErr } = await supabase
     .from("bookings")
     .select(
-      "id, booking_ref, customer_id, venue_id, resource_id, status, payment_status, needs_refund, refund_reason, booking_source, check_in_code, check_in_method, checked_in_at, start_time, end_time, created_at, total_charged",
+      "id, booking_ref, customer_id, venue_id, resource_id, status, payment_status, needs_refund, refund_reason, booking_source, check_in_method, checked_in_at, start_time, end_time, created_at, total_charged",
     )
     .eq("id", bookingId)
     .single()
   if (bookingErr) throw bookingErr
 
-  const [venueRes, resourceRes, extrasRes, profileRes] = await Promise.all([
+  const [venueRes, resourceRes, extrasRes, profileRes, secretRes] = await Promise.all([
     supabase
       .from("venues")
       .select("id, name, slug, address, checkin_qr_token")
@@ -120,6 +120,11 @@ export async function fetchBookingTicket(bookingId: string): Promise<BookingTick
       .select("id, extra_id, quantity, line_total")
       .eq("booking_id", booking.id),
     supabase.from("profiles").select("id, name").eq("id", booking.customer_id).maybeSingle(),
+    supabase
+      .from("booking_check_in_secrets" as never)
+      .select("code")
+      .eq("booking_id", booking.id)
+      .maybeSingle(),
   ])
 
   if (venueRes.error) throw venueRes.error
@@ -159,7 +164,10 @@ export async function fetchBookingTicket(bookingId: string): Promise<BookingTick
     needsRefund: Boolean(booking.needs_refund),
     refundReason: booking.refund_reason ?? null,
     bookingSource: booking.booking_source,
-    checkInCode: booking.check_in_code,
+    checkInCode: (() => {
+      const secretRow = secretRes.data as unknown as { code?: unknown } | null
+      return typeof secretRow?.code === "string" ? secretRow.code : null
+    })(),
     checkInMethod: isCheckInMethod(booking.check_in_method) ? booking.check_in_method : null,
     checkedInAt: booking.checked_in_at,
     startTime: booking.start_time,

@@ -33,7 +33,7 @@ export function QrCodeSvg({
         QRCode.toString(value, {
           type: "svg",
           width: size,
-          margin: 1,
+          margin: 2,
           errorCorrectionLevel: "M",
           color: {
             dark: darkColor,
@@ -88,8 +88,11 @@ export function QrCodeSvg({
     <div
       role="img"
       aria-label={ariaLabel}
-      style={{ width: size, height: size }}
-      className={cn("overflow-hidden rounded-xl border border-border bg-white p-2", className)}
+      style={{ maxWidth: size + 24 }}
+      className={cn(
+        "inline-flex w-full items-center justify-center rounded-xl border border-border bg-white p-3 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full [&_svg]:max-w-full",
+        className,
+      )}
       // Generated deterministically from `qrcode` SVG output.
       dangerouslySetInnerHTML={{ __html: svgMarkup }}
     />
