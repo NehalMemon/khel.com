@@ -29,6 +29,8 @@ export type PendingBooking = {
   tracker: string
   /** Safepay passport time-based token; required by the widget alongside it. */
   tbt: string
+  /** Server-built Safepay Hosted Checkout URL (`/embedded/?...`). */
+  checkoutUrl: string
 }
 
 type InitiateCheckoutResponse = {
@@ -38,6 +40,7 @@ type InitiateCheckoutResponse = {
   amount?: number
   tracker?: string
   tbt?: string
+  checkout_url?: string
   error?: string
 }
 
@@ -93,5 +96,6 @@ export async function createPendingBooking(
     amount: Number(payload.amount ?? 0),
     tracker: payload.tracker ?? "",
     tbt: payload.tbt ?? "",
+    checkoutUrl: payload.checkout_url ?? "",
   }
 }

@@ -52,7 +52,36 @@ class HttpError extends Error {
 interface VenueSummary {
   id: string;
   name: string;
+  slug: string;
   status: string;
+}
+
+const SAFEPAY_ENVIRONMENTS = {
+  production: {
+    apiBase: "https://api.getsafepay.com",
+    checkoutBase: "https://getsafepay.com",
+  },
+  sandbox: {
+    apiBase: "https://sandbox.api.getsafepay.com",
+    checkoutBase: "https://sandbox.api.getsafepay.com",
+  },
+  development: {
+    apiBase: "https://dev.api.getsafepay.com",
+    checkoutBase: "https://dev.api.getsafepay.com",
+  },
+} as const;
+
+type SafepayEnvironment = keyof typeof SAFEPAY_ENVIRONMENTS;
+
+function resolveSafepayEnvironment(raw: string | undefined): SafepayEnvironment {
+  const normalized = (raw ?? "sandbox").trim().toLowerCase();
+  if (normalized === "production" || normalized === "sandbox" || normalized === "development") {
+    return normalized;
+  }
+  throw new HttpError(
+    500,
+    `Invalid SAFEPAY_ENV (${normalized}). Expected sandbox, production, or development.`,
+  );
 }
 
 interface ResourceWithVenue {
@@ -225,6 +254,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         venue:venues!inner (
           id,
           name,
+          slug,
           status
         )
       )
@@ -585,83 +615,127 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
     }
 
-    // 8. Initialize Safepay Payment Session (Tracker + TBT)
-    const safepayPublicKey = Deno.env.get("SAFEPAY_PUBLIC_KEY") ?? "";
-    const safepaySecretKey = Deno.env.get("SAFEPAY_SECRET_KEY") ?? "";
-    const safepayEnv = Deno.env.get("SAFEPAY_ENV") ?? "sandbox";
-    const baseUrl =
-      safepayEnv === "production"
-        ? "https://api.getsafepay.com"
-        : "https://sandbox.api.getsafepay.com";
+    // 8. Initialize Safepay Express Checkout Session (v3 Tracker + Passport TBT + Embedded URL)
+    const safepayPublicKey = Deno.env.get("SAFEPAY_PUBLIC_KEY")?.trim() ?? "";
+    const safepaySecretKey = Deno.env.get("SAFEPAY_SECRET_KEY")?.trim() ?? "";
+    if (!safepayPublicKey || !safepaySecretKey) {
+      throw new HttpError(
+        500,
+        "Safepay server keys are not configured (SAFEPAY_PUBLIC_KEY and SAFEPAY_SECRET_KEY are required).",
+      );
+    }
 
+    const safepayEnv = resolveSafepayEnvironment(Deno.env.get("SAFEPAY_ENV"));
+    const { apiBase, checkoutBase } = SAFEPAY_ENVIRONMENTS[safepayEnv];
+    const amountPaisa = Math.round(totalAmount * 100);
+    if (!Number.isInteger(amountPaisa) || amountPaisa < 1) {
+      throw new HttpError(400, "Calculated payment amount is invalid");
+    }
+
+    const safepayHeaders = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-SFPY-MERCHANT-SECRET": safepaySecretKey,
+    };
+
+    // Step 8A: Create payment session via POST /order/payments/v3/ (amount in paisa)
     let tracker = "";
-    let tbt = "";
+    const initRes = await fetch(`${apiBase}/order/payments/v3/`, {
+      method: "POST",
+      headers: safepayHeaders,
+      body: JSON.stringify({
+        merchant_api_key: safepayPublicKey,
+        intent: "CYBERSOURCE",
+        mode: "payment",
+        currency: "PKR",
+        amount: amountPaisa,
+        include_fees: false,
+        metadata: {
+          order_id: bookingRef,
+        },
+      }),
+    });
 
-    // Step 8A: Create Tracker Session with booking_id attached to metadata
-    if (safepayPublicKey) {
-      try {
-        const initRes = await fetch(`${baseUrl}/order/v1/init`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            client: safepayPublicKey,
-            amount: totalAmount,
-            currency: "PKR",
-            environment: safepayEnv,
-            metadata: {
-              booking_id: bookingId,
-              hold_id: hold.id,
-            },
-          }),
-        });
-
-        if (initRes.ok) {
-          const initData = await initRes.json();
-          tracker = typeof initData?.data?.token === "string" ? initData.data.token : "";
-        } else {
-          console.error("Safepay init error:", await initRes.text());
-        }
-      } catch (err: unknown) {
-        console.error("Safepay init network error:", err);
-      }
+    const initText = await initRes.text();
+    let initJson: Record<string, unknown> | null = null;
+    try {
+      initJson = JSON.parse(initText) as Record<string, unknown>;
+    } catch {
+      initJson = null;
     }
 
-    // Step 8B: Create Time-Based Token (Passport TBT) using Merchant Secret
-    if (safepaySecretKey) {
-      try {
-        const tbtRes = await fetch(`${baseUrl}/client/passport/v1/token`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-SFPY-MERCHANT-SECRET": safepaySecretKey,
-          },
-          body: JSON.stringify({
-            client: safepayPublicKey,
-          }),
-        });
-
-        if (tbtRes.ok) {
-          const tbtData = await tbtRes.json();
-          tbt = typeof tbtData?.data === "string" ? tbtData.data : "";
-        } else {
-          console.error("Safepay passport error:", await tbtRes.text());
-        }
-      } catch (err: unknown) {
-        console.error("Safepay passport network error:", err);
-      }
+    if (!initRes.ok) {
+      console.error("Safepay v3 payment session error:", initRes.status, initText);
+      throw new HttpError(502, `Could not create Safepay payment session (HTTP ${initRes.status}).`);
     }
 
-    // Link Safepay tracker to the pending booking when created
-    if (tracker) {
-      const { error: trackerErr } = await supabaseAdmin
-        .from("bookings")
-        .update({ payment_gateway_ref: tracker })
-        .eq("id", bookingId);
-
-      if (trackerErr) {
-        console.error("Failed to persist payment_gateway_ref:", trackerErr.message);
-      }
+    const initData = initJson?.data as { tracker?: { token?: unknown } } | undefined;
+    tracker = typeof initData?.tracker?.token === "string" ? initData.tracker.token.trim() : "";
+    if (!tracker) {
+      console.error("Safepay v3 session missing tracker.token:", initText);
+      throw new HttpError(502, "Safepay did not return a payment session tracker.");
     }
+
+    // Step 8B: Create short-lived Passport authentication token (TBT)
+    const tbtRes = await fetch(`${apiBase}/client/passport/v1/token`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "X-SFPY-MERCHANT-SECRET": safepaySecretKey,
+      },
+    });
+
+    const tbtText = await tbtRes.text();
+    let tbtJson: Record<string, unknown> | null = null;
+    try {
+      tbtJson = JSON.parse(tbtText) as Record<string, unknown>;
+    } catch {
+      tbtJson = null;
+    }
+
+    if (!tbtRes.ok) {
+      console.error("Safepay passport token error:", tbtRes.status, tbtText);
+      throw new HttpError(502, `Could not create Safepay auth token (HTTP ${tbtRes.status}).`);
+    }
+
+    const tbt = typeof tbtJson?.data === "string" ? tbtJson.data.trim() : "";
+    if (!tbt) {
+      console.error("Safepay passport token response missing data string:", tbtText);
+      throw new HttpError(502, "Safepay did not return a valid authentication token.");
+    }
+
+    // Link Safepay tracker to the pending booking before handing out the checkout URL
+    const { data: linkedBooking, error: trackerErr } = await supabaseAdmin
+      .from("bookings")
+      .update({ payment_gateway_ref: tracker })
+      .eq("id", bookingId)
+      .select("id")
+      .maybeSingle();
+
+    if (trackerErr || !linkedBooking) {
+      console.error(
+        "Failed to persist payment_gateway_ref:",
+        trackerErr?.message ?? "No booking row updated",
+      );
+      throw new HttpError(500, "Failed to link Safepay session to booking.");
+    }
+
+    const siteUrl = (Deno.env.get("SITE_URL")?.trim() || "http://localhost:3000").replace(/\/+$/, "");
+    const redirectUrl = `${siteUrl}/bookings/confirmation/${encodeURIComponent(bookingRef)}`;
+    const cancelUrl = resource.venue.slug
+      ? `${siteUrl}/venues/${encodeURIComponent(resource.venue.slug)}`
+      : `${siteUrl}/`;
+
+    const checkoutParams = new URLSearchParams({
+      tbt,
+      tracker,
+      environment: safepayEnv,
+      source: "hosted",
+      redirect_url: redirectUrl,
+      cancel_url: cancelUrl,
+      order_id: bookingRef,
+    });
+    const checkoutUrl = `${checkoutBase}/embedded/?${checkoutParams.toString()}`;
 
     return jsonResponse(
       {
@@ -675,6 +749,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         amount: totalAmount,
         tracker,
         tbt,
+        checkout_url: checkoutUrl,
       },
       200,
     );

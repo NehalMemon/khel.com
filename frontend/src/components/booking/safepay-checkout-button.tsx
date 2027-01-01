@@ -1,8 +1,6 @@
 "use client"
 
 import { useState } from "react"
-import { useRouter } from "next/navigation"
-import { useQueryClient } from "@tanstack/react-query"
 import { CreditCard, Loader2, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Notice } from "@/components/app/notice"
@@ -11,35 +9,37 @@ import { formatCurrency } from "@/lib/utils"
 
 const SAFEPAY_ENV_RAW = process.env.NEXT_PUBLIC_SAFEPAY_ENV ?? "sandbox"
 
-/** The widget only understands the environments it has a domain map for. */
-const SAFEPAY_ENV: "local" | "development" | "sandbox" | "production" =
+const SAFEPAY_ENV: "development" | "sandbox" | "production" =
   SAFEPAY_ENV_RAW === "production"
     ? "production"
     : SAFEPAY_ENV_RAW === "development"
       ? "development"
-      : SAFEPAY_ENV_RAW === "local"
-        ? "local"
-        : "sandbox"
+      : "sandbox"
+
+const ALLOWED_CHECKOUT_HOSTS = new Set([
+  "getsafepay.com",
+  "sandbox.api.getsafepay.com",
+  "dev.api.getsafepay.com",
+])
+
+function isValidSafepayCheckoutUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === "https:" && ALLOWED_CHECKOUT_HOSTS.has(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+type CheckoutStatus = "idle" | "launching" | "redirecting" | "error"
 
 /**
- * Which stage the launcher is at.
+ * Starts Safepay Hosted Checkout for a held slot or `hold_logs` entry.
  *
- * `launching`   — the `initiate-checkout` Edge Function is creating the
- *                 pending booking + Safepay tracker.
- * `awaiting-payment` — the Safepay popup is open; the buyer may still cancel.
- * `cancelled`   — the buyer closed the popup; the hold is still live, so the
- *                 button can be pressed again.
- */
-type CheckoutStatus = "idle" | "launching" | "awaiting-payment" | "cancelled" | "error"
-
-/**
- * Starts the Safepay checkout for a held slot.
- *
- * Flow: invoke `initiate-checkout` → receive `{ booking_id, booking_ref,
- * tracker, tbt }` → launch the Safepay `Checkout` widget with the server
- * tokens. `metadata.booking_id` was attached to the tracker server-side, which
- * is what lets the webhook settle the right ledger row. On success the buyer
- * lands on the confirmation page, which watches `payment_status`.
+ * Flow: invoke `initiate-checkout` → receive server-computed booking +
+ * `checkout_url` (`/embedded/?...`) → redirect the browser to Safepay.
+ * Returning from Safepay never marks a booking paid; only the verified
+ * `safepay-webhook` settles the booking in Postgres.
  */
 export function SafepayCheckoutButton({
   slotId,
@@ -57,15 +57,13 @@ export function SafepayCheckoutButton({
   /** Small form for the sticky mobile booking bar. */
   compact?: boolean
 }) {
-  const router = useRouter()
-  const queryClient = useQueryClient()
   const [status, setStatus] = useState<CheckoutStatus>("idle")
   const [message, setMessage] = useState<string | null>(null)
 
   async function startCheckout() {
     if (
       status === "launching" ||
-      status === "awaiting-payment" ||
+      status === "redirecting" ||
       (!slotId && !holdLogId) ||
       holdExpired
     ) {
@@ -80,44 +78,23 @@ export function SafepayCheckoutButton({
         extras: extras.length > 0 ? extras : undefined,
       })
 
-      if (!pending.tracker || !pending.tbt) {
+      if (!pending.checkoutUrl || !isValidSafepayCheckoutUrl(pending.checkoutUrl)) {
         setStatus("error")
         setMessage(
-          "The payment gateway is not configured on the server yet (missing Safepay keys). Your slot is still held.",
+          "Could not launch Safepay checkout (missing or invalid checkout URL). Your slot is still held.",
         )
         return
       }
 
-      // The SDK is heavy and browser-only, so it is loaded on demand instead
-      // of being bundled into the initial page load.
-      const loaded = await import("@sfpy/checkout-components")
-      const safepay = (loaded.default ?? loaded) as typeof import("@sfpy/checkout-components").default
-
-      setStatus("awaiting-payment")
-      safepay
-        .Checkout({
-          tracker: pending.tracker,
-          tbt: pending.tbt,
-          env: SAFEPAY_ENV,
-          onSuccess: () => {
-            // The webhook finalizes the ledger; the confirmation page polls
-            // `payment_status` and shows the outcome.
-            void queryClient.invalidateQueries({ queryKey: ["slots"] })
-            void queryClient.invalidateQueries({ queryKey: ["bookings"] })
-            if (pending.bookingRef) {
-              router.push(`/bookings/confirmation/${encodeURIComponent(pending.bookingRef)}`)
-            }
-          },
-          onCancel: () => {
-            setStatus("cancelled")
-          },
-        })
-        .renderTo(window, "body")
+      setStatus("redirecting")
+      window.location.assign(pending.checkoutUrl)
     } catch (caught) {
       setStatus("error")
       setMessage(caught instanceof Error ? caught.message : "Could not start checkout.")
     }
   }
+
+  const busy = status === "launching" || status === "redirecting"
 
   if (compact) {
     return (
@@ -128,19 +105,16 @@ export function SafepayCheckoutButton({
         <Button
           size="sm"
           onClick={startCheckout}
-          disabled={
-            !slotId ||
-            holdExpired ||
-            status === "launching" ||
-            status === "awaiting-payment"
-          }
+          disabled={(!slotId && !holdLogId) || holdExpired || busy}
         >
-          {status === "launching" || status === "awaiting-payment" ? (
-            <Loader2 className="animate-spin" />
-          ) : (
-            <CreditCard />
-          )}
-          {holdExpired ? "Expired" : status === "launching" ? "Starting…" : "Pay now"}
+          {busy ? <Loader2 className="animate-spin" /> : <CreditCard />}
+          {holdExpired
+            ? "Expired"
+            : status === "redirecting"
+              ? "Redirecting…"
+              : status === "launching"
+                ? "Starting…"
+                : "Pay now"}
         </Button>
       </div>
     )
@@ -153,12 +127,6 @@ export function SafepayCheckoutButton({
           Pick the slot again to restart the countdown before paying.
         </Notice>
       ) : null}
-      {status === "cancelled" ? (
-        <Notice tone="info" title="Checkout closed">
-          You closed the payment window. Your slot is still held — reopen the
-          checkout whenever you are ready.
-        </Notice>
-      ) : null}
       {status === "error" && message ? (
         <Notice tone="error" title="Could not start checkout">
           {message}
@@ -168,24 +136,15 @@ export function SafepayCheckoutButton({
         size="lg"
         className="w-full"
         onClick={startCheckout}
-        disabled={
-          !slotId ||
-          holdExpired ||
-          status === "launching" ||
-          status === "awaiting-payment"
-        }
+        disabled={(!slotId && !holdLogId) || holdExpired || busy}
       >
-        {status === "launching" || status === "awaiting-payment" ? (
-          <Loader2 className="animate-spin" />
-        ) : (
-          <CreditCard />
-        )}
+        {busy ? <Loader2 className="animate-spin" /> : <CreditCard />}
         {holdExpired
           ? "Hold expired"
-          : status === "launching"
-            ? "Starting checkout…"
-            : status === "awaiting-payment"
-              ? "Waiting for payment…"
+          : status === "redirecting"
+            ? "Redirecting to Safepay…"
+            : status === "launching"
+              ? "Starting checkout…"
               : amount && amount > 0
                 ? `Pay ${formatCurrency(amount)}`
                 : "Pay and confirm"}

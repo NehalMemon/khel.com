@@ -10,32 +10,24 @@ const corsHeaders: Record<string, string> = {
 
 const webhookSchema = z
   .object({
-    event: z.string(),
+    type: z.string().optional(),
+    event: z.string().optional(),
     tracker: z.string().optional(),
     amount: z.union([z.string(), z.number()]).optional(),
-    metadata: z
-      .object({
-        booking_id: z.string().optional(),
-      })
-      .passthrough()
-      .optional(),
+    currency: z.string().optional(),
+    metadata: z.record(z.unknown()).optional(),
     data: z
       .object({
         tracker: z.string().optional(),
+        state: z.string().optional(),
         amount: z.union([z.string(), z.number()]).optional(),
-        metadata: z
-          .object({
-            booking_id: z.string().optional(),
-          })
-          .passthrough()
-          .optional(),
+        currency: z.string().optional(),
+        metadata: z.record(z.unknown()).optional(),
       })
       .passthrough()
       .optional(),
   })
   .passthrough();
-
-const uuidSchema = z.string().uuid();
 
 function jsonResponse(body: Record<string, unknown>, status: number): Response {
   return new Response(JSON.stringify(body), {
@@ -45,7 +37,7 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
 }
 
 function hexToBytes(hex: string): Uint8Array | null {
-  const normalized = hex.trim().replace(/^sha256=/i, "");
+  const normalized = hex.trim().replace(/^sha512=/i, "");
   if (normalized.length === 0 || normalized.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(normalized)) {
     return null;
   }
@@ -69,7 +61,20 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-async function verifyHmacSha256Signature(
+async function signHmacSha512(secret: string, body: string): Promise<Uint8Array> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-512" },
+    false,
+    ["sign"],
+  );
+  const signatureBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
+  return new Uint8Array(signatureBuffer);
+}
+
+async function verifyHmacSha512Signature(
   secret: string,
   rawPayload: string,
   signatureHeader: string,
@@ -79,18 +84,23 @@ async function verifyHmacSha256Signature(
     return false;
   }
 
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  // Safepay signs webhooks with HMAC-SHA512 over the raw body (matching safepay-python).
+  const expectedRaw = await signHmacSha512(secret, rawPayload);
+  if (timingSafeEqual(expectedRaw, incomingBytes)) {
+    return true;
+  }
 
-  const signatureBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(rawPayload));
-  const expectedBytes = new Uint8Array(signatureBuffer);
-  return timingSafeEqual(expectedBytes, incomingBytes);
+  // Fallback to compact JSON re-encoding (mirrors safepay-python/webhooks.py).
+  try {
+    const compactPayload = JSON.stringify(JSON.parse(rawPayload));
+    if (compactPayload !== rawPayload) {
+      const expectedCompact = await signHmacSha512(secret, compactPayload);
+      return timingSafeEqual(expectedCompact, incomingBytes);
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -113,14 +123,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Empty payload" }, 400);
     }
 
-    const webhookSecret =
-      Deno.env.get("SAFEPAY_WEBHOOK_SECRET") ?? Deno.env.get("SAFEPAY_SECRET_KEY");
+    const webhookSecret = Deno.env.get("SAFEPAY_WEBHOOK_SECRET")?.trim();
     if (!webhookSecret) {
-      console.error("Missing SAFEPAY_WEBHOOK_SECRET / SAFEPAY_SECRET_KEY environment variable");
+      console.error("Missing SAFEPAY_WEBHOOK_SECRET environment variable; refusing to process webhook.");
       return jsonResponse({ error: "Webhook secret is not configured" }, 500);
     }
 
-    const signatureValid = await verifyHmacSha256Signature(webhookSecret, payload, signature);
+    const signatureValid = await verifyHmacSha512Signature(webhookSecret, payload, signature);
     if (!signatureValid) {
       return jsonResponse({ error: "Invalid webhook signature" }, 401);
     }
@@ -144,32 +153,40 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     const data = validationResult.data;
-
-    if (data.event !== "payment.succeeded") {
-      return jsonResponse({ message: `Ignored event type: ${data.event}` }, 200);
+    const eventType = data.type ?? data.event;
+    if (!eventType) {
+      return jsonResponse({ error: "Missing event type in payload" }, 400);
     }
 
-    const gatewayRef = data.tracker ?? data.data?.tracker;
-    const bookingId = data.metadata?.booking_id ?? data.data?.metadata?.booking_id;
-    const rawAmount = data.amount ?? data.data?.amount;
-
-    if (!bookingId || !uuidSchema.safeParse(bookingId).success) {
-      return jsonResponse({ error: "Missing or invalid booking_id in metadata" }, 400);
+    if (eventType !== "payment.succeeded") {
+      return jsonResponse({ message: `Ignored event type: ${eventType}` }, 200);
     }
 
-    if (!gatewayRef || gatewayRef.trim().length === 0) {
+    const gatewayRef = (data.data?.tracker ?? data.tracker ?? "").trim();
+    const rawAmount = data.data?.amount ?? data.amount;
+    const currency = (data.data?.currency ?? data.currency ?? "").trim().toUpperCase();
+
+    if (currency && currency !== "PKR") {
+      return jsonResponse({ error: `Unsupported currency: ${currency}` }, 400);
+    }
+
+    if (!gatewayRef) {
       return jsonResponse({ error: "Missing tracker in payload" }, 400);
     }
 
-    const amountPaid = Number(rawAmount);
+    // Safepay sends amounts in the lowest denomination (paisa): Rs 900.00 -> 90000.
+    // Convert to PKR rupees before storing in our database.
+    const amountPaisa = typeof rawAmount === "string" ? Number(rawAmount.trim()) : Number(rawAmount);
     if (
       rawAmount === undefined ||
-      !Number.isFinite(amountPaid) ||
-      amountPaid <= 0 ||
-      amountPaid > 100_000_000
+      !Number.isFinite(amountPaisa) ||
+      !Number.isInteger(amountPaisa) ||
+      amountPaisa <= 0 ||
+      amountPaisa > 10_000_000_000
     ) {
-      return jsonResponse({ error: "Missing or invalid payment amount in payload" }, 400);
+      return jsonResponse({ error: "Missing or invalid payment amount in paisa" }, 400);
     }
+    const amountPaidPkr = Math.round(amountPaisa) / 100;
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -183,12 +200,39 @@ Deno.serve(async (req: Request): Promise<Response> => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
+    const { data: bookingRow, error: bookingFetchErr } = await supabaseAdmin
+      .from("bookings")
+      .select("id, payment_status, payment_gateway_ref")
+      .eq("payment_gateway_ref", gatewayRef)
+      .maybeSingle();
+
+    if (bookingFetchErr) {
+      console.error("Failed to load booking:", bookingFetchErr.message);
+      return jsonResponse({ error: "Failed to verify booking" }, 500);
+    }
+
+    if (!bookingRow) {
+      return jsonResponse({ error: `Unknown payment tracker: ${gatewayRef}` }, 404);
+    }
+
+    const bookingId = bookingRow.id as string;
+
+    if (bookingRow.payment_status === "paid") {
+      return jsonResponse(
+        {
+          message: "Booking already settled (idempotent)",
+          booking_id: bookingId,
+        },
+        200,
+      );
+    }
+
     const { data: bookingRef, error: rpcError } = await supabaseAdmin.rpc(
       "confirm_booking_with_payment",
       {
         p_booking_id: bookingId,
         p_gateway_ref: gatewayRef,
-        p_amount_paid: amountPaid,
+        p_amount_paid: amountPaidPkr,
       },
     );
 
