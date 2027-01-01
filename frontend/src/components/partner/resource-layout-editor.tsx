@@ -198,6 +198,7 @@ export function ResourceLayoutEditor({
   roomNameWarnings,
   branchId = null,
   occupancySessions = {},
+  occupiedCounts,
   nowMs,
   readOnly = false,
   isSaving = false,
@@ -215,6 +216,7 @@ export function ResourceLayoutEditor({
   roomNameWarnings?: Map<string, RoomNameWarning>
   branchId?: string | null
   occupancySessions?: Record<string, OccupancySession>
+  occupiedCounts?: Record<string, number>
   nowMs?: number
   readOnly?: boolean
   isSaving?: boolean
@@ -243,6 +245,13 @@ export function ResourceLayoutEditor({
   const [uncontrolledSelectedId, setUncontrolledSelectedId] = useState<string | null>(null)
   const [dropTargetRoomId, setDropTargetRoomId] = useState<string | null>(null)
   const [activeDragId, setActiveDragId] = useState<string | null>(null)
+  const [dragGhost, setDragGhost] = useState<{
+    name: string
+    x: number
+    y: number
+    sourceRoomId: string | null
+    targetRoomId: string | null
+  } | null>(null)
 
   const selectedId =
     controlledSelectedId !== undefined ? controlledSelectedId : uncontrolledSelectedId
@@ -296,11 +305,7 @@ export function ResourceLayoutEditor({
     const sList: ResourceRow[] = []
     const map = new Map<string, ResourceRow[]>()
 
-    const active = readOnly
-      ? resources.filter((r) => parseLayoutPosition(r.layout_position) !== null)
-      : resources
-
-    for (const r of active) {
+    for (const r of resources) {
       if (r.is_zone) {
         rList.push(r)
       } else {
@@ -315,7 +320,7 @@ export function ResourceLayoutEditor({
       }
     }
     return { rooms: rList, standaloneUnits: sList, childrenByRoom: map }
-  }, [resources, effectiveParentMap, readOnly])
+  }, [resources, effectiveParentMap])
 
   const initialPositions = useMemo(
     () => buildAutoPositions(resources, effectiveParentMap, canvasWidth, true),
@@ -440,13 +445,25 @@ export function ResourceLayoutEditor({
     if (!drag.moved) return
     if (activeDragId !== drag.id) setActiveDragId(drag.id)
 
+    const sourceRoomId = effectiveParentMap.get(drag.id) ?? null
+    const isChild = sourceRoomId !== null
     if (!drag.isZone && drag.mode === "move") {
-      setDropTargetRoomId(findHoveredRoom(event.clientX, event.clientY))
-    }
-
-    const isChild = (effectiveParentMap.get(drag.id) ?? null) !== null
-    if (isChild && drag.mode === "move") {
-      return
+      const hoveredRoomId = findHoveredRoom(event.clientX, event.clientY)
+      setDropTargetRoomId(hoveredRoomId)
+      if (isChild) {
+        const canvasRect = canvasRef.current?.getBoundingClientRect()
+        const draggedUnit = resourceById.get(drag.id)
+        if (canvasRect && draggedUnit) {
+          setDragGhost({
+            name: draggedUnit.name,
+            x: event.clientX - canvasRect.left + 12,
+            y: event.clientY - canvasRect.top - 16,
+            sourceRoomId,
+            targetRoomId: hoveredRoomId,
+          })
+        }
+        return
+      }
     }
 
     let next: LayoutPosition
@@ -487,6 +504,7 @@ export function ResourceLayoutEditor({
     dragRef.current = null
     setDropTargetRoomId(null)
     setActiveDragId(null)
+    setDragGhost(null)
   }
 
   function handlePointerUp(event: React.PointerEvent<HTMLElement>) {
@@ -514,6 +532,7 @@ export function ResourceLayoutEditor({
     dragRef.current = null
     setDropTargetRoomId(null)
     setActiveDragId(null)
+    setDragGhost(null)
 
     if (!shouldSuppressClick) {
       setSelectedId(drag.id)
@@ -568,10 +587,14 @@ export function ResourceLayoutEditor({
         }
         return item
       })
-    await onSavePositions(updates)
-    setDirtyIds(new Set())
-    setDraftPositions({})
-    setDraftParents({})
+    try {
+      await onSavePositions(updates)
+      setDirtyIds(new Set())
+      setDraftPositions({})
+      setDraftParents({})
+    } catch {
+      // Preserve unsaved draft positions and dirtyIds so the user can retry.
+    }
   }
 
   function handleCanvasBackgroundClick(event: React.MouseEvent<HTMLDivElement>) {
@@ -694,9 +717,20 @@ export function ResourceLayoutEditor({
             const pos = positions[room.id]
             if (!pos) return null
             const children = childrenByRoom.get(room.id) ?? []
-            const activeCount = children.filter(
+            const operationalChildren = children.filter(
               (u) => u.operational_status !== "maintenance" && room.operational_status !== "maintenance",
-            ).length
+            )
+            const activeCount = operationalChildren.length
+            const occupiedCount =
+              occupiedCounts && room.id in occupiedCounts
+                ? occupiedCounts[room.id]
+                : branchId
+                  ? operationalChildren.filter((u) => {
+                      const session = occupancySessions[makeOccupancyKey(branchId, u.id)]
+                      if (!session || session.status !== "occupied") return false
+                      return !getRemainingMinutes(session, nowMs).isExpired
+                    }).length
+                  : 0
             const width = clamp(pos.w, MIN_ROOM_W, MAX_ROOM_W)
             const height = clamp(pos.h, MIN_ROOM_H, MAX_ROOM_H)
             const isMaint = room.operational_status === "maintenance"
@@ -809,6 +843,15 @@ export function ResourceLayoutEditor({
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <Badge className="h-4 bg-muted px-1.5 text-[9px] font-medium text-foreground hover:bg-muted">
                         {readModeBadge(room)}
+                      </Badge>
+                      <Badge
+                        className={`h-4 px-1.5 text-[9px] font-semibold tabular-nums ${
+                          occupiedCount > 0
+                            ? "bg-[#a21c78]/15 text-[#a21c78] hover:bg-[#a21c78]/15 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]"
+                            : "bg-muted text-muted-foreground hover:bg-muted"
+                        }`}
+                      >
+                        {occupiedCount}/{activeCount} occupied
                       </Badge>
                       <Badge
                         variant="outline"
@@ -1120,6 +1163,23 @@ export function ResourceLayoutEditor({
               </div>
             )
           })}
+
+          {dragGhost ? (
+            <div
+              style={{ left: dragGhost.x, top: dragGhost.y }}
+              className="pointer-events-none absolute z-50 flex items-center gap-1.5 rounded-lg border border-[#a21c78] bg-card px-2.5 py-1.5 text-[11px] font-semibold text-foreground shadow-lg ring-2 ring-[#a21c78]/25"
+            >
+              <Move className="size-3 shrink-0 text-[#a21c78]" />
+              <span>{dragGhost.name}</span>
+              <span className="text-[10px] font-medium text-[#a21c78] dark:text-[#F0ABDC]">
+                {dragGhost.targetRoomId === dragGhost.sourceRoomId
+                  ? "· Drop on another room"
+                  : dragGhost.targetRoomId
+                    ? `→ ${resourceById.get(dragGhost.targetRoomId)?.name ?? "Room"}`
+                    : "→ Standalone"}
+              </span>
+            </div>
+          ) : null}
 
         </div>
       </div>

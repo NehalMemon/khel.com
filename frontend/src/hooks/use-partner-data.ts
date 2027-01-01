@@ -13,6 +13,7 @@ import type {
 import {
   addVenueMemberByEmail,
   cancelBookingByVenue,
+  checkInBooking,
   createResource,
   createSlots,
   createVenue,
@@ -20,11 +21,14 @@ import {
   deleteResource,
   deleteVenueCustomRole,
   deleteVenueExtra,
+  extendBookingEndTime,
   fetchMyVenuePermissions,
+  fetchBookingsForVenues,
   fetchOwnedBookings,
   fetchOwnedTeamMembers,
   fetchOwnedVenues,
   fetchOwnerSlots,
+  fetchPartnerPayouts,
   fetchUpcomingBookingsForVenue,
   fetchVenueAnalytics,
   fetchVenueAuditLogs,
@@ -48,6 +52,7 @@ import {
   uploadImageToCloudinary,
   type OwnerSlotStatus,
   type InviteTeamMemberValues,
+  type PartnerBookingRow,
   type PartnerSlotValues,
   type PartnerVenueValues,
   type WalkInBookingValues,
@@ -65,11 +70,18 @@ export function usePartnerVenues(ownerId: string | null) {
   })
 }
 
-export function usePartnerBookings(ownerId: string | null) {
+export function usePartnerBookings(ownerId: string | null, venueIds?: string[]) {
+  const scopedIds = venueIds
+    ? venueIds.filter((id) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+      )
+    : undefined
+  const scopeKey = scopedIds ? scopedIds.slice().sort().join(",") : "owned"
   return useQuery({
-    queryKey: ["partner", "bookings", ownerId],
-    queryFn: () => fetchOwnedBookings(ownerId as string),
-    enabled: Boolean(ownerId),
+    queryKey: ["partner", "bookings", ownerId, scopeKey],
+    queryFn: () =>
+      scopedIds ? fetchBookingsForVenues(scopedIds) : fetchOwnedBookings(ownerId as string),
+    enabled: Boolean(ownerId) && (scopedIds ? scopedIds.length > 0 : true),
   })
 }
 
@@ -258,13 +270,36 @@ export function useSetPartnerSlotStatusMutation() {
   })
 }
 
+function syncBookingRowInCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  updated: PartnerBookingRow,
+) {
+  queryClient.setQueriesData<PartnerBookingRow[]>(
+    { queryKey: ["partner", "bookings"] },
+    (prev) => {
+      if (!prev) return prev
+      return prev.map((row) =>
+        row.id === updated.id
+          ? {
+              ...row,
+              ...updated,
+              customer_name: updated.customer_name ?? row.customer_name,
+              customer_phone: updated.customer_phone ?? row.customer_phone,
+            }
+          : row,
+      )
+    },
+  )
+}
+
 function usePartnerBookingAction(
-  mutationFn: (bookingId: string) => Promise<unknown>,
+  mutationFn: (bookingId: string) => Promise<PartnerBookingRow>,
 ) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn,
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      syncBookingRowInCache(queryClient, updated)
       void queryClient.invalidateQueries({ queryKey: ["partner", "bookings"] })
     },
   })
@@ -280,6 +315,37 @@ export function useMarkPartnerBookingCompletedMutation() {
 
 export function useCancelPartnerBookingMutation() {
   return usePartnerBookingAction(cancelBookingByVenue)
+}
+
+export function useCheckInBookingMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      bookingId: string
+      checkInCode?: string | null
+      checkedInBy?: string | null
+      method?: "staff_code" | "staff_manual"
+    }) => checkInBooking(input),
+    onSuccess: (updated) => {
+      syncBookingRowInCache(queryClient, updated)
+      void queryClient.invalidateQueries({ queryKey: ["partner", "bookings"] })
+    },
+  })
+}
+
+export function useExtendBookingMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      bookingId: string
+      currentEndTime: string
+      extraMinutes: number
+    }) => extendBookingEndTime(input),
+    onSuccess: (updated) => {
+      syncBookingRowInCache(queryClient, updated)
+      void queryClient.invalidateQueries({ queryKey: ["partner", "bookings"] })
+    },
+  })
 }
 
 /* ------------------------- venue image uploads --------------------------- */
@@ -320,6 +386,46 @@ export function useDeleteVenueExtraMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["partner", "extras"] })
     },
+  })
+}
+
+export function usePartnerPayouts(venueIds: string[]) {
+  const validIds = venueIds.filter((id) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+  )
+  const key = validIds.slice().sort().join(",")
+  return useQuery({
+    queryKey: ["partner", "payouts", key],
+    queryFn: () => fetchPartnerPayouts(validIds),
+    enabled: validIds.length > 0,
+  })
+}
+
+export function useMultiVenueAnalytics(params: {
+  venueIds: string[]
+  startTs: string | null
+  endTs: string | null
+}) {
+  const validIds = params.venueIds.filter((id) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+  )
+  const key = validIds.slice().sort().join(",")
+  return useQuery({
+    queryKey: ["partner", "analytics-multi", key, params.startTs, params.endTs],
+    queryFn: async () => {
+      const results = await Promise.all(
+        validIds.map(async (venueId) => ({
+          venueId,
+          analytics: await fetchVenueAnalytics({
+            venueId,
+            startTs: params.startTs as string,
+            endTs: params.endTs as string,
+          }),
+        })),
+      )
+      return results
+    },
+    enabled: Boolean(validIds.length > 0 && params.startTs && params.endTs),
   })
 }
 

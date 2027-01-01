@@ -510,7 +510,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .eq("start_time", hold.start_time)
       .eq("end_time", hold.end_time)
       .eq("payment_status", "pending")
-      .in("status", ["confirmed", "pending"])
+      .eq("status", "pending")
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -549,7 +549,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           resource_id: hold.resource_id,
           start_time: hold.start_time,
           end_time: hold.end_time,
-          status: "confirmed",
+          status: "pending",
           payment_status: "pending",
           total_charged: totalAmount,
           commission_amount_snapshot: commissionAmount,

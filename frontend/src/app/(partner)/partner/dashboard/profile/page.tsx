@@ -25,43 +25,15 @@ import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import { useAuth } from "@/components/auth/auth-provider"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
+import { useUpdateProfileMutation } from "@/hooks/use-partner-data"
 import { normalizeError, type AppError } from "@/lib/errors"
 import { getBrandInitials } from "@/lib/partner-branches"
+import { formatPhone, isPendingPhone, normalizePhone } from "@/lib/utils"
 
 type OperatorField = "fullName" | "phone"
 
-interface LocalOperatorDetails {
-  fullName: string
-  phone: string
-}
-
-const OPERATOR_STORAGE_PREFIX = "khel:operator-profile:"
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"]
-
-function readOperatorDetails(userId: string | undefined, fallbackName: string): LocalOperatorDetails {
-  const defaults: LocalOperatorDetails = { fullName: fallbackName, phone: "" }
-  if (!userId || typeof window === "undefined") return defaults
-  try {
-    const raw = window.localStorage.getItem(`${OPERATOR_STORAGE_PREFIX}${userId}`)
-    if (!raw) return defaults
-    const parsed = JSON.parse(raw) as Partial<LocalOperatorDetails>
-    return {
-      fullName:
-        typeof parsed.fullName === "string" && parsed.fullName.trim()
-          ? parsed.fullName
-          : defaults.fullName,
-      phone: typeof parsed.phone === "string" ? parsed.phone : "",
-    }
-  } catch {
-    return defaults
-  }
-}
-
-function writeOperatorDetails(userId: string, details: LocalOperatorDetails): void {
-  if (typeof window === "undefined") return
-  window.localStorage.setItem(`${OPERATOR_STORAGE_PREFIX}${userId}`, JSON.stringify(details))
-}
 
 function readFileAsCompressedDataUrl(file: File, maxWidth: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -102,19 +74,17 @@ function readFileAsCompressedDataUrl(file: File, maxWidth: number): Promise<stri
 }
 
 export default function PartnerProfilePage() {
-  const { user, profile, signOut } = useAuth()
+  const { user, profile, signOut, refreshProfile } = useAuth()
   const { brandProfile, updateBrandProfile, isOwner, roleName, permissions } =
     useVenuePermissions()
+  const updateProfileMutation = useUpdateProfileMutation()
 
-  const fallbackName = profile?.name ?? user?.email?.split("@")[0] ?? "Operator"
-  const [operatorDetails, setOperatorDetails] = useState<LocalOperatorDetails>(() =>
-    readOperatorDetails(user?.id, fallbackName),
-  )
-  const [syncedUserId, setSyncedUserId] = useState<string | undefined>(user?.id)
-
-  if (user?.id !== syncedUserId) {
-    setSyncedUserId(user?.id)
-    setOperatorDetails(readOperatorDetails(user?.id, fallbackName))
+  const displayName = profile?.name?.trim() || user?.email?.split("@")[0] || "Operator"
+  const displayPhone =
+    profile?.phone && !isPendingPhone(profile.phone) ? formatPhone(profile.phone) : ""
+  const fieldValues: Record<OperatorField, string> = {
+    fullName: displayName,
+    phone: displayPhone,
   }
 
   const [editingField, setEditingField] = useState<OperatorField | null>(null)
@@ -124,7 +94,7 @@ export default function PartnerProfilePage() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const avatarUrl = brandProfile.brandAvatarUrl || profile?.avatar_url || null
-  const initials = getBrandInitials(operatorDetails.fullName, user?.email)
+  const initials = getBrandInitials(displayName, user?.email)
   const activePermissions = Object.entries(permissions)
     .filter(([, allowed]) => Boolean(allowed))
     .map(([key]) => key)
@@ -132,7 +102,7 @@ export default function PartnerProfilePage() {
   function startFieldEdit(field: OperatorField) {
     setError(null)
     setEditingField(field)
-    setFieldDraft(operatorDetails[field])
+    setFieldDraft(fieldValues[field])
   }
 
   function cancelFieldEdit() {
@@ -141,9 +111,21 @@ export default function PartnerProfilePage() {
     setFieldDraft("")
   }
 
-  function saveField(field: OperatorField) {
+  async function saveField(field: OperatorField) {
     setError(null)
+    setNotice(null)
     const trimmed = fieldDraft.trim()
+    if (!user?.id) {
+      setError(
+        normalizeError("Your session expired. Sign in again to save changes.", {
+          source: "supabase_auth",
+          operation: "update_operator_profile",
+          httpStatus: 401,
+          log: false,
+        }),
+      )
+      return
+    }
     if (field === "fullName" && !trimmed) {
       setError(
         normalizeError("Full name cannot be empty.", {
@@ -155,15 +137,32 @@ export default function PartnerProfilePage() {
       )
       return
     }
+    let payload: { name: string } | { phone: string }
+    if (field === "fullName") {
+      payload = { name: trimmed }
+    } else {
+      const normalized = trimmed ? normalizePhone(trimmed) : null
+      if (!normalized) {
+        setError(
+          normalizeError("Enter a valid Pakistani mobile number, such as 03001234567.", {
+            source: "ui",
+            operation: "validate_operator_profile",
+            httpStatus: 400,
+            log: false,
+          }),
+        )
+        return
+      }
+      payload = { phone: normalized }
+    }
     try {
-      const next: LocalOperatorDetails = { ...operatorDetails, [field]: trimmed }
-      setOperatorDetails(next)
-      if (user?.id) writeOperatorDetails(user.id, next)
+      await updateProfileMutation.mutateAsync({ userId: user.id, values: payload })
+      await refreshProfile()
       setEditingField(null)
       setFieldDraft("")
-      setNotice(field === "fullName" ? "Saved. Name updated." : "Saved. Phone number updated.")
+      setNotice(field === "fullName" ? "Name updated." : "Phone number updated.")
     } catch (err) {
-      setError(normalizeError(err, { source: "ui", operation: "save_operator_profile" }))
+      setError(normalizeError(err, { source: "supabase_db", operation: "update_operator_profile" }))
     }
   }
 
@@ -257,7 +256,7 @@ export default function PartnerProfilePage() {
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={avatarUrl}
-                      alt={`${operatorDetails.fullName} avatar`}
+                      alt={`${displayName} avatar`}
                       className="h-full w-full rounded-full object-cover"
                     />
                   ) : (
@@ -285,7 +284,7 @@ export default function PartnerProfilePage() {
               </div>
 
               <div>
-                <h2 className="text-lg font-bold text-foreground">{operatorDetails.fullName}</h2>
+                <h2 className="text-lg font-bold text-foreground">{displayName}</h2>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
                   <Badge className="bg-[#a21c78]/10 text-[11px] font-medium text-[#a21c78] hover:bg-[#a21c78]/10 dark:bg-[#a21c78]/20 dark:text-[#F0ABDC]">
                     {isOwner ? "Owner" : roleName}
@@ -321,6 +320,7 @@ export default function PartnerProfilePage() {
                     size="icon-xs"
                     variant="ghost"
                     aria-label="Edit full name"
+                    disabled={!user?.id || updateProfileMutation.isPending}
                     onClick={() => startFieldEdit("fullName")}
                     className="text-muted-foreground hover:text-[#a21c78]"
                   >
@@ -329,35 +329,53 @@ export default function PartnerProfilePage() {
                 ) : null}
               </div>
               {editingField !== "fullName" ? (
-                <dd className="mt-1 font-medium text-foreground">{operatorDetails.fullName}</dd>
+                <dd className="mt-1 font-medium text-foreground">{displayName}</dd>
               ) : (
                 <div className="mt-2 space-y-2">
                   <Input
                     autoFocus
                     value={fieldDraft}
+                    disabled={updateProfileMutation.isPending}
                     onChange={(e) => setFieldDraft(e.target.value)}
                     placeholder="Your full name"
                     className="h-8 bg-card text-sm"
                   />
-                  {fieldDraft !== operatorDetails.fullName ? (
+                  {fieldDraft !== displayName ? (
                     <div className="flex justify-end gap-1.5">
-                      <Button type="button" size="xs" variant="outline" onClick={cancelFieldEdit}>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={updateProfileMutation.isPending}
+                        onClick={cancelFieldEdit}
+                      >
                         <X className="size-3" />
                         Cancel
                       </Button>
                       <Button
                         type="button"
                         size="xs"
-                        onClick={() => saveField("fullName")}
+                        disabled={updateProfileMutation.isPending}
+                        onClick={() => void saveField("fullName")}
                         className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
                       >
-                        <Check className="size-3" />
+                        {updateProfileMutation.isPending ? (
+                          <LoaderCircle className="size-3 animate-spin" />
+                        ) : (
+                          <Check className="size-3" />
+                        )}
                         Save
                       </Button>
                     </div>
                   ) : (
                     <div className="flex justify-end">
-                      <Button type="button" size="xs" variant="ghost" onClick={cancelFieldEdit}>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={updateProfileMutation.isPending}
+                        onClick={cancelFieldEdit}
+                      >
                         Done
                       </Button>
                     </div>
@@ -379,6 +397,7 @@ export default function PartnerProfilePage() {
                     size="icon-xs"
                     variant="ghost"
                     aria-label="Edit phone"
+                    disabled={!user?.id || updateProfileMutation.isPending}
                     onClick={() => startFieldEdit("phone")}
                     className="text-muted-foreground hover:text-[#a21c78]"
                   >
@@ -388,7 +407,7 @@ export default function PartnerProfilePage() {
               </div>
               {editingField !== "phone" ? (
                 <dd className="mt-1 font-medium tabular-nums text-foreground">
-                  {operatorDetails.phone || (
+                  {displayPhone || (
                     <span className="font-normal text-muted-foreground">Not added</span>
                   )}
                 </dd>
@@ -398,29 +417,47 @@ export default function PartnerProfilePage() {
                     autoFocus
                     type="tel"
                     value={fieldDraft}
+                    disabled={updateProfileMutation.isPending}
                     onChange={(e) => setFieldDraft(e.target.value)}
                     placeholder="0300-1234567"
                     className="h-8 bg-card text-sm tabular-nums"
                   />
-                  {fieldDraft !== operatorDetails.phone ? (
+                  {fieldDraft !== displayPhone ? (
                     <div className="flex justify-end gap-1.5">
-                      <Button type="button" size="xs" variant="outline" onClick={cancelFieldEdit}>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={updateProfileMutation.isPending}
+                        onClick={cancelFieldEdit}
+                      >
                         <X className="size-3" />
                         Cancel
                       </Button>
                       <Button
                         type="button"
                         size="xs"
-                        onClick={() => saveField("phone")}
+                        disabled={updateProfileMutation.isPending}
+                        onClick={() => void saveField("phone")}
                         className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
                       >
-                        <Check className="size-3" />
+                        {updateProfileMutation.isPending ? (
+                          <LoaderCircle className="size-3 animate-spin" />
+                        ) : (
+                          <Check className="size-3" />
+                        )}
                         Save
                       </Button>
                     </div>
                   ) : (
                     <div className="flex justify-end">
-                      <Button type="button" size="xs" variant="ghost" onClick={cancelFieldEdit}>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={updateProfileMutation.isPending}
+                        onClick={cancelFieldEdit}
+                      >
                         Done
                       </Button>
                     </div>

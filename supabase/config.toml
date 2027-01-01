@@ -414,9 +414,14 @@ enabled = true
 # and column/key alignment. Set to "null" to emit raw, unformatted SQL.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}"
 
+# Auth policy: All user-facing functions verify Bearer JWTs in-handler via
+# `supabaseAuth.auth.getUser(jwt)` so asymmetric (ES256/RS256) session tokens
+# validate consistently across local CLI and hosted gateways. Only
+# `safepay-webhook` intentionally accepts unauthenticated calls (HMAC-SHA256
+# verified via `x-sfpy-signature`).
 [functions.sign-cloudinary-upload]
 enabled = true
-verify_jwt = false
+verify_jwt = false # In-handler auth.getUser(jwt) + venue membership/avatar checks enforced
 import_map = "./functions/sign-cloudinary-upload/deno.json"
 # Uncomment to specify a custom file path to the entrypoint.
 # Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
@@ -427,7 +432,7 @@ entrypoint = "./functions/sign-cloudinary-upload/index.ts"
 
 [functions.safepay-webhook]
 enabled = true
-verify_jwt = false
+verify_jwt = false # Webhook-authenticated via timing-safe HMAC-SHA256 (x-sfpy-signature)
 import_map = "./functions/safepay-webhook/deno.json"
 # Uncomment to specify a custom file path to the entrypoint.
 # Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
@@ -438,7 +443,7 @@ entrypoint = "./functions/safepay-webhook/index.ts"
 
 [functions.approve-venue]
 enabled = true
-verify_jwt = false
+verify_jwt = false # In-handler auth.getUser(jwt) + admin role check enforced
 import_map = "./functions/approve-venue/deno.json"
 # Uncomment to specify a custom file path to the entrypoint.
 # Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
@@ -449,7 +454,7 @@ entrypoint = "./functions/approve-venue/index.ts"
 
 [functions.initiate-checkout]
 enabled = true
-verify_jwt = false
+verify_jwt = false # In-handler auth.getUser(jwt) + hold ownership checks enforced
 import_map = "./functions/initiate-checkout/deno.json"
 # Uncomment to specify a custom file path to the entrypoint.
 # Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx
@@ -460,7 +465,7 @@ entrypoint = "./functions/initiate-checkout/index.ts"
 
 [functions.invite-team-member]
 enabled = true
-verify_jwt = false
+verify_jwt = false # In-handler auth.getUser(jwt) + venue owner check enforced
 import_map = "./functions/invite-team-member/deno.json"
 # Uncomment to specify a custom file path to the entrypoint.
 # Supported file extensions are: .ts, .js, .mjs, .jsx, .tsx

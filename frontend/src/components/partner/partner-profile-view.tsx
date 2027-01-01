@@ -6,16 +6,17 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import { LoadingState } from "@/components/app/loading-state"
 import { StatusBadge } from "@/components/app/status-badge"
 import { useAuth } from "@/components/auth/auth-provider"
 import { useUpdateProfileMutation } from "@/hooks/use-partner-data"
 import type { ProfileRow } from "@/lib/database.types"
+import { normalizeError, type AppError } from "@/lib/errors"
 import {
   APP_NAME,
   formatPhone,
-  getErrorMessage,
   isPendingPhone,
   MIN_PASSWORD_LENGTH,
   normalizePhone,
@@ -45,7 +46,7 @@ function ProfileForm({ profile, email }: { profile: ProfileRow; email: string })
   const [phone, setPhone] = useState(
     isPendingPhone(profile.phone) ? "" : formatPhone(profile.phone),
   )
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<AppError | null>(null)
   const [saved, setSaved] = useState(false)
 
   const phoneInvalid =
@@ -56,14 +57,28 @@ function ProfileForm({ profile, email }: { profile: ProfileRow; email: string })
     setError(null)
     setSaved(false)
     if (!name.trim()) {
-      setError("Your name is required.")
+      setError(
+        normalizeError("Your name is required.", {
+          source: "ui",
+          operation: "validate_partner_profile",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
     const values: { name: string; phone?: string } = { name: name.trim() }
     if (phone.trim()) {
       const normalized = normalizePhone(phone)
       if (!normalized) {
-        setError("Enter a valid Pakistani mobile number, such as 03001234567.")
+        setError(
+          normalizeError("Enter a valid Pakistani mobile number, such as 03001234567.", {
+            source: "ui",
+            operation: "validate_partner_profile",
+            httpStatus: 400,
+            log: false,
+          }),
+        )
         return
       }
       values.phone = normalized
@@ -72,7 +87,7 @@ function ProfileForm({ profile, email }: { profile: ProfileRow; email: string })
       await updateMutation.mutateAsync({ userId: profile.id, values })
       setSaved(true)
     } catch (caught) {
-      setError(getErrorMessage(caught))
+      setError(normalizeError(caught, { source: "supabase_db", operation: "update_partner_profile" }))
     }
   }
 
@@ -98,12 +113,20 @@ function ProfileForm({ profile, email }: { profile: ProfileRow; email: string })
         <CardContent className="pt-6">
           <form className="grid gap-5" onSubmit={handleSubmit}>
             {error ? (
-              <Notice tone="error" title="Could not save profile">
-                {error}
-              </Notice>
+              <ErrorAlert
+                error={error}
+                operation={error.operation}
+                title="Could not save profile"
+                onDismiss={() => setError(null)}
+              />
             ) : null}
             {saved ? (
-              <Notice tone="success" title="Profile saved">
+              <Notice
+                tone="success"
+                title="Profile saved"
+                autoDismissMs={5000}
+                onDismiss={() => setSaved(false)}
+              >
                 <span className="inline-flex items-center gap-1.5">
                   <Check className="size-3.5" />
                   Your details are up to date.

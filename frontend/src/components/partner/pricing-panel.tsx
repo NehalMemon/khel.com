@@ -38,7 +38,9 @@ import {
 } from "@/components/ui/select"
 import { TimePicker, formatTime12Label } from "@/components/ui/time-picker"
 import { ErrorAlert } from "@/components/app/error-alert"
+import { ExportMenu } from "@/components/app/export-menu"
 import { Notice } from "@/components/app/notice"
+import type { ExportColumn } from "@/lib/export-data"
 import { BranchSelector } from "@/components/partner/branch-selector"
 import {
   MountBadges,
@@ -74,12 +76,20 @@ import {
   type ExtraMountTarget,
   type PricingRuleRecord,
   type PricingRuleTemplate,
+  type PricingRuleType,
   type TemplateRuleScope,
 } from "@/lib/partner-pricing"
 import type { VenueExtraWithResources } from "@/lib/queries/partner"
 import { cn, formatCurrency } from "@/lib/utils"
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const
+
+const RULE_TYPE_LABELS: Record<PricingRuleType, string> = {
+  base: "Base Rate",
+  peak: "Peak Rate",
+  bundle: "Bundle",
+  discount: "Discount",
+}
 
 type PricingSubTab = "discount" | "peak" | "bundle"
 type ActiveSectionTab = PricingSubTab | "extras"
@@ -620,9 +630,9 @@ export default function PartnerPricingPage() {
       )
       return
     }
-    if (ruleEnd <= ruleStart) {
+    if (ruleStart === ruleEnd) {
       setModalError(
-        normalizeError("End time must be after start time.", {
+        normalizeError("Start and end times cannot be identical.", {
           source: "ui",
           operation: "validate_pricing_rule",
           httpStatus: 400,
@@ -738,6 +748,7 @@ export default function PartnerPricingPage() {
 
   async function toggleRuleActive(template: PricingRuleTemplate) {
     setError(null)
+    const prevTemplates = templates
     const updated: PricingRuleTemplate = {
       ...template,
       isActive: !template.isActive,
@@ -749,6 +760,7 @@ export default function PartnerPricingPage() {
         await syncTemplateAcrossResources(updated, updated.assignedIds)
       }
     } catch (err) {
+      saveTemplatesState(prevTemplates)
       setError(normalizeError(err, { source: "supabase_db", operation: "toggle_pricing_rule" }))
     }
   }
@@ -756,6 +768,7 @@ export default function PartnerPricingPage() {
   async function confirmDeleteRule() {
     if (!deleteRuleTarget) return
     setError(null)
+    const prevTemplates = templates
     const remaining = templates.filter((t) => t.id !== deleteRuleTarget.id)
     saveTemplatesState(remaining)
     const removed = deleteRuleTarget
@@ -771,6 +784,7 @@ export default function PartnerPricingPage() {
       }
       setNotice(`Removed "${removed.name}".`)
     } catch (err) {
+      saveTemplatesState(prevTemplates)
       setError(normalizeError(err, { source: "supabase_db", operation: "delete_pricing_rule" }))
     }
   }
@@ -1143,28 +1157,93 @@ export default function PartnerPricingPage() {
           </div>
         </div>
 
-        {canManage ? (
-          activeSectionTab === "extras" ? (
-            <Button
-              size="sm"
-              className="w-fit shrink-0 bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
-              onClick={openNewExtra}
-            >
-              <PackagePlus className="size-4" />
-              Add Extra
-            </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeSectionTab === "extras" ? (
+            <ExportMenu
+              filename={`${activeVenue?.name ?? "venue"}-extras`}
+              sheetName="Add-On Extras"
+              rows={extras}
+              columns={[
+                { header: "Branch", value: () => activeVenue?.name ?? "" },
+                { header: "Extra Name", value: (ex) => ex.name },
+                { header: "Description", value: (ex) => ex.description ?? "" },
+                { header: "Price (PKR)", value: (ex) => Number(ex.price ?? 0) },
+                {
+                  header: "Billing",
+                  value: (ex) => (ex.billing_type === "per_hour" ? "Per hour" : "Per booking"),
+                },
+                { header: "Active", value: (ex) => ex.is_active },
+                {
+                  header: "Mounted Rooms / Units",
+                  value: (ex) =>
+                    ex.scope === "venue_wide"
+                      ? "All Rooms"
+                      : ex.resource_ids
+                          .map((id) => resourceMap.get(id)?.name ?? id)
+                          .join("; "),
+                },
+              ] satisfies ExportColumn<(typeof extras)[number]>[]}
+              onExported={(format, count) =>
+                setNotice(`Exported ${count} extra(s) as ${format.toUpperCase()}.`)
+              }
+              onError={(err) => setError(err)}
+            />
           ) : (
-            <Button
-              size="sm"
-              className="w-fit shrink-0 bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
-              onClick={() => openNewRule(activeSectionTab)}
-            >
-              <Plus className="size-4" />
-              {(PRICING_SUB_TABS.find((t) => t.id === activeSectionTab) ?? PRICING_SUB_TABS[0])
-                .ctaLabel}
-            </Button>
-          )
-        ) : null}
+            <ExportMenu
+              filename={`${activeVenue?.name ?? "venue"}-${activeSectionTab}`}
+              sheetName={activeSectionTab}
+              rows={templates.filter((t) => t.type === activeSectionTab)}
+              columns={[
+                { header: "Branch", value: () => activeVenue?.name ?? "" },
+                { header: "Rule Name", value: (t) => t.name },
+                { header: "Type", value: (t) => t.type },
+                { header: "Value", value: (t) => formatTemplateValueBadge(t) },
+                { header: "Scope", value: (t) => t.scope },
+                { header: "Days", value: (t) => t.days.join(", ") },
+                {
+                  header: "Time Window",
+                  value: (t) =>
+                    t.startTime && t.endTime ? `${t.startTime} - ${t.endTime}` : "All day",
+                },
+                { header: "Active", value: (t) => t.isActive },
+                {
+                  header: "Assigned Targets",
+                  value: (t) =>
+                    t.assignedIds
+                      .filter((id) => resourceMap.has(id))
+                      .map((id) => resourceMap.get(id)?.name ?? id)
+                      .join("; "),
+                },
+              ] satisfies ExportColumn<(typeof templates)[number]>[]}
+              onExported={(format, count) =>
+                setNotice(`Exported ${count} rule(s) as ${format.toUpperCase()}.`)
+              }
+              onError={(err) => setError(err)}
+            />
+          )}
+          {canManage ? (
+            activeSectionTab === "extras" ? (
+              <Button
+                size="sm"
+                className="w-fit shrink-0 bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+                onClick={openNewExtra}
+              >
+                <PackagePlus className="size-4" />
+                Add Extra
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                className="w-fit shrink-0 bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+                onClick={() => openNewRule(activeSectionTab)}
+              >
+                <Plus className="size-4" />
+                {(PRICING_SUB_TABS.find((t) => t.id === activeSectionTab) ?? PRICING_SUB_TABS[0])
+                  .ctaLabel}
+              </Button>
+            )
+          ) : null}
+        </div>
       </div>
 
       {activeSectionTab !== "extras" ? (
@@ -1208,7 +1287,6 @@ export default function PartnerPricingPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               {filteredTemplates.map((template) => {
                 const isDiscount = template.type === "discount"
-                const isBundle = template.type === "bundle"
                 const validIds = template.assignedIds.filter((id) => resourceMap.has(id))
                 const mountGroups = buildMountGroupsFromResourceIds(validIds, resourceMap)
                 const scopeNoun =
@@ -1219,9 +1297,7 @@ export default function PartnerPricingPage() {
                     : validIds.length === 1
                       ? "unit"
                       : "units"
-                const badgeText = isBundle
-                  ? `${formatCompactPkr(template.value)} pkg`
-                  : formatTemplateValueBadge(template)
+                const badgeText = formatTemplateValueBadge(template)
 
                 return (
                   <Card
@@ -1773,6 +1849,7 @@ export default function PartnerPricingPage() {
                             {ruleOverlaps.slice(0, 3).map((conflict) => (
                               <p key={conflict.ruleId}>
                                 <strong className="font-semibold">{conflict.ruleName}</strong> (
+                                {RULE_TYPE_LABELS[conflict.ruleType]} &middot;{" "}
                                 {formatDaysSummary(conflict.sharedDays)} &middot;{" "}
                                 {formatTime12Label(conflict.startTime)}&ndash;
                                 {formatTime12Label(conflict.endTime)}) on{" "}
@@ -1928,8 +2005,21 @@ export default function PartnerPricingPage() {
                   id="ex-max"
                   type="number"
                   min={1}
+                  step={1}
                   value={extraMaxPerBooking}
-                  onChange={(e) => setExtraMaxPerBooking(e.target.value)}
+                  onChange={(e) => {
+                    const raw = e.target.value
+                    if (raw === "") {
+                      setExtraMaxPerBooking("")
+                      return
+                    }
+                    const parsed = Math.floor(Number(raw))
+                    if (!Number.isFinite(parsed) || parsed < 0) return
+                    const stockRaw = extraTotalStock.trim()
+                    const stockCap = stockRaw ? Math.floor(Number(stockRaw)) : Infinity
+                    const upper = Number.isFinite(stockCap) && stockCap >= 1 ? stockCap : 99
+                    setExtraMaxPerBooking(String(Math.min(upper, parsed)))
+                  }}
                   className="w-12 bg-transparent text-center text-sm font-semibold tabular-nums text-foreground focus:outline-none"
                 />
                 <button
@@ -2481,6 +2571,7 @@ export default function PartnerPricingPage() {
                       {mountOverlaps.slice(0, 3).map((conflict) => (
                         <p key={conflict.ruleId}>
                           <strong className="font-semibold">{conflict.ruleName}</strong> (
+                          {RULE_TYPE_LABELS[conflict.ruleType]} &middot;{" "}
                           {formatDaysSummary(conflict.sharedDays)} &middot;{" "}
                           {formatTime12Label(conflict.startTime)}&ndash;
                           {formatTime12Label(conflict.endTime)}) on{" "}

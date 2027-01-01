@@ -6,6 +6,7 @@ Source: static code audit of 2026-12-31. Confirm each bug by reproducing it befo
 
 ## Now (in this order)
 
+- [ ] **Unpaid online bookings marked `confirmed` with Ticket/Check-In access.** Done when: online bookings stay `pending` until verified webhook confirms them, check-in/complete/no-show/extension are blocked server-side for unpaid online rows, expired/failed holds free the slot, and late payments never double-book (recorded for refund).
 - [x] **Secure `/api/admin/applications/notify`.** Done when: signed-out and non-admin requests are rejected and send no email.
 - [x] **Fix the `commission_rate` unit mismatch** (0–1 vs. divided by 100). Done when: a 10% rate gives the same commission in checkout, analytics and admin config. *(Live checkout not yet tested.)*
 - [x] **Booking insert fails because `gen_random_bytes` is not found in `generate_check_in_code()`** *(also fixed `regenerate_venue_checkin_qr(uuid)` and `venues.checkin_qr_token` default).*
@@ -20,9 +21,21 @@ Source: static code audit of 2026-12-31. Confirm each bug by reproducing it befo
 - [ ] Save walk-ins to the database so they block online slots (today: `localStorage` only)
 - [ ] Let customers cancel (RLS blocks it); decide the refund rule first
 - [ ] Show venue name, resource and slot time in My Bookings
+- [ ] Owner booking cards should show the booking date and customer name
+- [ ] Time extension (`+15m/+30m/+60m`) does not check overlapping bookings or charge for the extra time
 - [ ] Send a booking confirmation (email or notification)
 - [ ] **Simpler booking screen:** choose date, then resource, then time, then see a summary.
-- [ ] **Squad hold:** hold a resource for 5 minutes without paying (normal users: 1/week, Pro users: 3/week). Admin can change the hold length and weekly limits. Week resets Monday, Pakistan time (`Asia/Karachi`). One active hold per user; cancelled or expired holds still count. Server must enforce all limits (fix `hold_resource_time` not checking the weekly limit, and fix profile page hold count always showing `0`). Moving to payment grants the normal payment hold time once. Limit repeated unpaid payment holds.
+- [ ] **Squad hold ("Hold for squad"):**
+  - Holds a slot for 5 minutes without opening payment, so the customer can check that friends are free.
+  - One squad hold per slot per customer: no renewing, and no re-holding the same or an overlapping time on the same or a related resource (room and its units).
+  - One active squad hold per user at a time.
+  - Weekly limit: Normal 1, Pro 3. Week resets Monday, Pakistan time (`Asia/Karachi`). Used, expired, or cancelled holds all count.
+  - `"Book & pay"` during a squad hold switches to the payment hold **only once**. If payment is not completed, the slot is released and no new squad hold is allowed for it.
+  - Direct `"Book & pay"` does **not** use up a squad hold.
+  - Payment hold uses `hold_expiry_minutes`; squad hold length and weekly limits have separate admin settings.
+  - While held, other customers cannot hold, book, or pay for that slot. Server enforces this and all limits.
+  - Limit repeated unpaid payment holds so they cannot be used as free squad holds.
+  - Fix existing bugs: `hold_resource_time` does not check the weekly limit, and the profile page hold count always shows `0`.
 
 ## Next: let a real venue onboard
 
@@ -42,6 +55,11 @@ Source: static code audit of 2026-12-31. Confirm each bug by reproducing it befo
 - [ ] Add forgot/reset password
 - [ ] Give admin a way to handle refunds
 - [ ] Deploy to a hosted staging project and repeat the whole booking flow there
+- [ ] **Concurrency test for bookings:**
+  - Send two hold requests at the same moment for the same slot: exactly one succeeds.
+  - Repeat with a full room against one unit inside it, and with overlapping times.
+  - Repeat with an online hold against a walk-in.
+  - If any allows a double booking, fix it in the database, not only on screen.
 
 ## Later (don't start yet)
 

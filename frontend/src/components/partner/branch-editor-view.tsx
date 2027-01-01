@@ -1,28 +1,21 @@
 "use client"
 
-import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react"
 import {
-  ArrowLeft,
   ArrowRight,
-  Building2,
   Check,
   ChevronDown,
   ChevronUp,
-  Clock,
   Copy,
   ExternalLink,
-  Layers,
   LoaderCircle,
   LocateFixed,
   MapPin,
-  Newspaper,
   Pencil,
   Plus,
+  QrCode,
   Send,
-  Star,
-  Tag,
   Trash2,
   X,
 } from "lucide-react"
@@ -45,6 +38,13 @@ import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import { BranchMediaManager } from "@/components/partner/branch-media-manager"
 import { BranchReadinessModal } from "@/components/partner/branch-readiness-modal"
+import { DualSidebarShell } from "@/components/partner/dual-sidebar-shell"
+import { VenueQrModal } from "@/components/partner/venue-qr-modal"
+import {
+  getVenueSecondaryNavConfig,
+  isVenueWorkspaceTab,
+  type VenueWorkspaceTab,
+} from "@/lib/partner-nav-config"
 import PartnerHoursPanel from "@/components/partner/hours-panel"
 import PartnerPricingPanel from "@/components/partner/pricing-panel"
 import { PartnerFeedPanel } from "@/components/partner/partner-feed-panel"
@@ -63,6 +63,7 @@ import {
 import { isLocalBranchId } from "@/lib/partner-branches"
 import { readPricingTemplates } from "@/lib/partner-pricing"
 import { evaluateBranchReadiness } from "@/lib/partner-readiness"
+import type { Json, TablesUpdate } from "@/lib/database.types"
 import type { VenueWithResources } from "@/lib/queries/partner"
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn } from "@/lib/utils"
@@ -145,34 +146,14 @@ function isSectionDirty(section: EditorSection, draft: BranchDraft, base: Branch
   )
 }
 
-export type VenueWorkspaceTab = "details" | "hours" | "layout" | "pricing" | "feed" | "reviews"
-
-const VENUE_TABS: ReadonlyArray<{
-  id: VenueWorkspaceTab
-  label: string
-  icon: typeof Building2
-}> = [
-  { id: "details", label: "Details", icon: Building2 },
-  { id: "hours", label: "Hours", icon: Clock },
-  { id: "layout", label: "Layout", icon: Layers },
-  { id: "pricing", label: "Pricing & Extras", icon: Tag },
-  { id: "feed", label: "Feed", icon: Newspaper },
-  { id: "reviews", label: "Reviews", icon: Star },
-]
+export type { VenueWorkspaceTab }
 
 function VenueTabQuerySync({ onSelect }: { onSelect: (tab: VenueWorkspaceTab) => void }) {
   const searchParams = useSearchParams()
   const raw = searchParams.get("tab")
 
   useEffect(() => {
-    if (
-      raw === "details" ||
-      raw === "hours" ||
-      raw === "layout" ||
-      raw === "pricing" ||
-      raw === "feed" ||
-      raw === "reviews"
-    ) {
+    if (isVenueWorkspaceTab(raw)) {
       onSelect(raw)
     }
   }, [raw, onSelect])
@@ -216,6 +197,7 @@ export function BranchEditorView({
   const noun = singleVenueMode ? "Venue" : "Branch"
 
   const [activeTab, setActiveTab] = useState<VenueWorkspaceTab>("details")
+  const [qrModalOpen, setQrModalOpen] = useState(false)
   const [readinessOpen, setReadinessOpen] = useState(false)
   const [optimisticStatus, setOptimisticStatus] = useState<"draft" | "published" | null>(null)
   const pricingTemplates = isHydrated ? readPricingTemplates(branch.id) : []
@@ -402,8 +384,13 @@ export function BranchEditorView({
     })
   }
 
-  const publicBaseUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://khel.com").replace(/\/+$/, "")
-  const shareableUrl = `${publicBaseUrl}/venues/${branch.slug}`
+  const publicBaseUrl = (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    (typeof window !== "undefined" ? window.location.origin : "")
+  ).replace(/\/+$/, "")
+  const shareableUrl = publicBaseUrl
+    ? `${publicBaseUrl}/venues/${branch.slug}`
+    : `/venues/${branch.slug}`
 
   async function handleCopyShareLink() {
     setError(null)
@@ -441,7 +428,18 @@ export function BranchEditorView({
     setError(null)
     setNotice(null)
 
-    const payload: Record<string, unknown> = {}
+    const payload: Pick<
+      TablesUpdate<"venues">,
+      | "name"
+      | "address"
+      | "description"
+      | "latitude"
+      | "longitude"
+      | "business_email"
+      | "business_phone"
+      | "business_whatsapp"
+      | "amenities"
+    > = {}
 
     if (section === "identity") {
       if (!draft.name.trim() || !draft.address.trim()) {
@@ -495,9 +493,9 @@ export function BranchEditorView({
       payload.business_phone = draft.businessPhone.trim() || null
       payload.business_whatsapp = draft.businessWhatsapp.trim() || null
     } else {
-      const baseAmenities =
+      const baseAmenities: Record<string, Json | undefined> =
         branch.amenities && typeof branch.amenities === "object" && !Array.isArray(branch.amenities)
-          ? { ...(branch.amenities as Record<string, unknown>) }
+          ? { ...branch.amenities }
           : {}
       for (const flag of AMENITY_FLAGS) {
         baseAmenities[flag.key] = Boolean(draft.flags[flag.key])
@@ -508,12 +506,12 @@ export function BranchEditorView({
     setSavingSection(section)
     try {
       if (isLocalBranch(branch.id)) {
-        updateLocalBranch(branch.id, payload as never)
+        updateLocalBranch(branch.id, payload)
       } else {
         const supabase = getSupabaseBrowserClient()
         const { error: updateErr } = await supabase
           .from("venues")
-          .update(payload as never)
+          .update(payload)
           .eq("id", branch.id)
         if (updateErr) throw updateErr
         await queryClient.invalidateQueries({ queryKey: ["partner", "venues"] })
@@ -594,8 +592,16 @@ export function BranchEditorView({
     await executePublishStatus(nextStatus)
   }
 
+  const secondaryNavConfig = getVenueSecondaryNavConfig({
+    singleVenueMode,
+    isMultiBranch: !singleVenueMode,
+  })
+  const allSecondaryItems = secondaryNavConfig.groups.flatMap((g) => g.items)
+  const activeNavMeta =
+    allSecondaryItems.find((item) => item.id === activeTab) ?? allSecondaryItems[0]
+
   return (
-    <div className="space-y-6">
+    <>
       <Suspense fallback={null}>
         <VenueTabQuerySync
           onSelect={(tab) => {
@@ -605,23 +611,41 @@ export function BranchEditorView({
         />
       </Suspense>
 
-      {/* Header */}
-      <div className="flex flex-col gap-4 border-b border-border pb-4">
-        {!singleVenueMode ? (
-          <Link
-            href="/partner/dashboard/venues"
-            className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-[#a21c78]"
+      <DualSidebarShell
+        config={secondaryNavConfig}
+        activeId={activeTab}
+        isLocalBranch={isLocal}
+        mobileContextLabel={branch.name}
+        mobileStatusSlot={
+          <Badge
+            className={
+              displayStatus === "published"
+                ? "shrink-0 bg-emerald-500/15 text-[10px] font-semibold text-emerald-700 capitalize dark:text-emerald-400"
+                : "shrink-0 bg-amber-500/15 text-[10px] font-semibold text-amber-700 capitalize dark:text-amber-400"
+            }
           >
-            <ArrowLeft className="size-3.5" />
-            Back to Venues &amp; Branches
-          </Link>
-        ) : null}
-
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Building2 className="size-5 shrink-0 text-[#a21c78]" />
-              <h1 className="text-2xl font-bold tracking-tight text-foreground">{branch.name}</h1>
+            {displayStatus}
+          </Badge>
+        }
+        onSelect={(id) => {
+          if (isVenueWorkspaceTab(id)) {
+            handleTabChange(id)
+          }
+        }}
+      >
+        {/* Main Workspace Header (branch name + Draft/Published badge live here) */}
+        <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <activeNavMeta.icon className="size-5 shrink-0 text-[#a21c78]" />
+              <h1 className="text-xl font-bold tracking-tight text-foreground">
+                {activeTab === "details" ? branch.name : activeNavMeta.label}
+              </h1>
+              {activeTab !== "details" ? (
+                <span className="hidden text-xs text-muted-foreground sm:inline">
+                  · {branch.name}
+                </span>
+              ) : null}
               <Badge
                 className={
                   displayStatus === "published"
@@ -637,8 +661,8 @@ export function BranchEditorView({
                 </Badge>
               ) : null}
             </div>
-            <p className="text-sm text-muted-foreground">
-              Manage details, operating hours, floor-plan layout, and pricing in one workspace.
+            <p className="text-xs text-muted-foreground">
+              Manage details, operating hours, floor-plan layout, pricing, and community tools.
             </p>
           </div>
 
@@ -699,32 +723,6 @@ export function BranchEditorView({
           </div>
         </div>
 
-        {/* Venue Workspace Tabs */}
-        <nav aria-label={`${noun} sections`} className="flex flex-wrap gap-1 pt-1">
-          {VENUE_TABS.map((tab) => {
-            const Icon = tab.icon
-            const isActive = activeTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => handleTabChange(tab.id)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]",
-                  isActive
-                    ? "border-[#a21c78]/30 bg-[#a21c78]/10 text-[#a21c78] dark:bg-[#a21c78]/20 dark:text-[#F0ABDC]"
-                    : "border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                )}
-              >
-                <Icon className="size-3.5" />
-                {tab.label}
-              </button>
-            )
-          })}
-        </nav>
-      </div>
-
       {activeTab === "hours" ? (
         <PartnerHoursPanel />
       ) : activeTab === "layout" ? (
@@ -732,14 +730,64 @@ export function BranchEditorView({
       ) : activeTab === "pricing" ? (
         <PartnerPricingPanel />
       ) : activeTab === "feed" ? (
-        <PartnerFeedPanel
-          venueId={branch.id}
-          venueName={branch.name}
-          venueSlug={branch.slug}
-          venueAvatarUrl={branch.avatar_url ?? null}
-        />
+        isLocalBranchId(branch.id) ? (
+          <Notice tone="info" title="Save branch to unlock Live Feed" autoDismissMs={false}>
+            This branch is saved locally as a draft. Once synced to Supabase, you can publish posts,
+            upload photos, and manage registrations here.
+          </Notice>
+        ) : (
+          <PartnerFeedPanel
+            venueId={branch.id}
+            venueName={branch.name}
+            venueSlug={branch.slug}
+            venueAvatarUrl={branch.avatar_url ?? null}
+          />
+        )
       ) : activeTab === "reviews" ? (
-        <PartnerReviewsPanel venueId={branch.id} venueName={branch.name} />
+        isLocalBranchId(branch.id) ? (
+          <Notice tone="info" title="Save branch to unlock Reviews" autoDismissMs={false}>
+            This branch is saved locally as a draft. Once synced to Supabase, player reviews and
+            replies will appear here.
+          </Notice>
+        ) : (
+          <PartnerReviewsPanel venueId={branch.id} venueName={branch.name} />
+        )
+      ) : activeTab === "checkin_qr" ? (
+        isLocalBranchId(branch.id) ? (
+          <Notice tone="info" title="Save branch to unlock Check-In QR" autoDismissMs={false}>
+            This branch is saved locally as a draft. Once synced to Supabase, you can view, print,
+            and rotate the static self-check-in QR poster here.
+          </Notice>
+        ) : (
+          <Card className="max-w-xl border-border bg-card text-foreground">
+            <CardContent className="space-y-4 p-6">
+              <div className="flex items-start gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#a21c78]/12 text-[#a21c78]">
+                  <QrCode className="size-5" />
+                </span>
+                <div className="space-y-1">
+                  <h2 className="text-base font-bold text-foreground">
+                    Static Branch Check-In QR
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Print this poster for the front desk at <strong>{branch.name}</strong>. Players
+                    scan it to self-check-in between 15 minutes before and 15 minutes after their
+                    booking start time.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setQrModalOpen(true)}
+                className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+              >
+                <QrCode className="size-4" />
+                Open Printable QR Poster
+              </Button>
+            </CardContent>
+          </Card>
+        )
       ) : (
         <>
 
@@ -1441,10 +1489,23 @@ export function BranchEditorView({
         onClose={() => setReadinessOpen(false)}
         onJumpToTab={(tab) => {
           setReadinessOpen(false)
-          setActiveTab(tab)
+          handleTabChange(tab)
         }}
         onConfirmPublish={() => void executePublishStatus("published")}
       />
-    </div>
+
+      <VenueQrModal
+        open={qrModalOpen}
+        onOpenChange={setQrModalOpen}
+        venueId={isLocal ? null : branch.id}
+        venueName={branch.name}
+        venueAddress={branch.address}
+        canRegenerate={
+          isOwner || can("edit_venue_profile") || can("manage_team") || can("bookings.operate")
+        }
+        onNotice={(msg) => setNotice(msg)}
+      />
+      </DualSidebarShell>
+    </>
   )
 }

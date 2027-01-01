@@ -3,10 +3,12 @@
 import { CalendarClock, Wrench } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { Notice } from "@/components/app/notice"
 import { StatusBadge } from "@/components/app/status-badge"
 import type { SlotRow } from "@/lib/database.types"
+import { normalizeError } from "@/lib/errors"
 import { formatDate, formatDateTime, formatTime } from "@/lib/utils"
 
 type PartnerSlotManagerProps = {
@@ -14,7 +16,7 @@ type PartnerSlotManagerProps = {
   date: string
   hasContext: boolean
   isLoading: boolean
-  error?: string
+  error?: unknown
   pending: boolean
   onCycle: (slotId: string, currentStatus: string) => Promise<void>
 }
@@ -54,7 +56,15 @@ export function PartnerSlotManager({
       </CardHeader>
       <CardContent className="grid gap-4 pt-5">
         {!hasContext ? <Notice tone="info" title="Choose a court and date">Select a court and date to inspect its inventory.</Notice> : null}
-        {error ? <Notice tone="error" title="Could not load slots">{error}</Notice> : null}
+        {error ? (
+          <ErrorAlert
+            error={normalizeError(error, {
+              source: "supabase_db",
+              operation: "load_partner_slots",
+            })}
+            title="Could not load slots"
+          />
+        ) : null}
         {isLoading && hasContext ? <LoadingState label="Loading slots" /> : null}
         {hasContext && !isLoading && !error && slots.length === 0 ? <EmptyState title="No slots generated" description="Generate inventory for this court and date to manage availability." /> : null}
         {hasContext && !isLoading && !error && slots.length > 0 ? (

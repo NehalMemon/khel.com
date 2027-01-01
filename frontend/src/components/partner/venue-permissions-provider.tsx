@@ -329,6 +329,15 @@ export function VenuePermissionsProvider({ children }: { children: ReactNode }) 
         if ((PARTNER_PERMISSIONS as readonly string[]).includes(perm)) {
           map[perm] = true
         }
+        if (perm === "manage_bookings") {
+          map["bookings.view"] = true
+          map["bookings.operate"] = true
+          map["bookings.refund_cancel"] = true
+        }
+        if (perm === "view_analytics") {
+          map["finance.view"] = true
+          map["exports.run"] = true
+        }
       }
       return map
     }

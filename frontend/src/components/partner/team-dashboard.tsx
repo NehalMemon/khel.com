@@ -10,11 +10,13 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { Notice } from "@/components/app/notice"
 import { useAuth } from "@/components/auth/auth-provider"
 import { useInviteTeamMemberMutation, usePartnerTeam, usePartnerVenues } from "@/hooks/use-partner-data"
-import { formatDateTime, getErrorMessage } from "@/lib/utils"
+import { normalizeError, type AppError } from "@/lib/errors"
+import { formatDateTime } from "@/lib/utils"
 
 type PermissionOption = {
   id: "view_bookings" | "edit_pricing"
@@ -37,7 +39,7 @@ export function TeamDashboard() {
   const [email, setEmail] = useState("")
   const [venueId, setVenueId] = useState("")
   const [selected, setSelected] = useState<string[]>([])
-  const [inviteError, setInviteError] = useState<string | null>(null)
+  const [inviteError, setInviteError] = useState<AppError | null>(null)
   const [inviteSuccess, setInviteSuccess] = useState<string | null>(null)
 
   // The Edge Function requires a venue_id, so default to the first venue.
@@ -55,11 +57,25 @@ export function TeamDashboard() {
     setInviteError(null)
     setInviteSuccess(null)
     if (!email.trim()) {
-      setInviteError("Enter the teammate's email address.")
+      setInviteError(
+        normalizeError("Enter the teammate's email address.", {
+          source: "ui",
+          operation: "validate_team_invite",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
     if (!activeVenueId) {
-      setInviteError("Create a venue before inviting teammates to it.")
+      setInviteError(
+        normalizeError("Create a venue before inviting teammates to it.", {
+          source: "ui",
+          operation: "validate_team_invite",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
     try {
@@ -73,7 +89,7 @@ export function TeamDashboard() {
       setSelected([])
       setOpen(false)
     } catch (caught) {
-      setInviteError(getErrorMessage(caught))
+      setInviteError(normalizeError(caught, { source: "edge_function", operation: "invite_team_member" }))
     }
   }
 
@@ -82,9 +98,14 @@ export function TeamDashboard() {
   }
   if (teamQuery.isError) {
     return (
-      <Notice tone="error" title="Could not load team members">
-        {teamQuery.error.message}
-      </Notice>
+      <ErrorAlert
+        error={normalizeError(teamQuery.error, {
+          source: "supabase_db",
+          operation: "load_partner_team",
+        })}
+        title="Could not load team members"
+        onRetry={() => void teamQuery.refetch()}
+      />
     )
   }
 
@@ -103,12 +124,20 @@ export function TeamDashboard() {
       </div>
 
       {inviteError ? (
-        <Notice tone="error" title="Invite failed">
-          {inviteError}
-        </Notice>
+        <ErrorAlert
+          error={inviteError}
+          operation={inviteError.operation}
+          title="Invite failed"
+          onDismiss={() => setInviteError(null)}
+        />
       ) : null}
       {inviteSuccess ? (
-        <Notice tone="success" title="Invite sent">
+        <Notice
+          tone="success"
+          title="Invite sent"
+          autoDismissMs={5000}
+          onDismiss={() => setInviteSuccess(null)}
+        >
           {inviteSuccess}
         </Notice>
       ) : null}

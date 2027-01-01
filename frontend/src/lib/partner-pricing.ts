@@ -89,6 +89,9 @@ export function formatTemplateValueBadge(template: PricingRuleTemplate): string 
       ? `-${Math.round(template.value)}% off`
       : `-${formatCompactPkr(template.value)} off`
   }
+  if (template.type === "bundle") {
+    return `${formatCompactPkr(template.value)} pkg`
+  }
   return `${formatCompactPkr(template.value)}/hr`
 }
 
@@ -291,16 +294,48 @@ export function getRoomWideDiscountBadge(
   }
 }
 
+const JS_DAY_TO_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+
+function isRuleActiveAt(rule: PricingRuleRecord, at: Date): boolean {
+  if (!rule.isActive) return false
+  if (rule.days.length === 0) return false
+
+  const todayShort = JS_DAY_TO_SHORT[at.getDay()]
+  const yesterdayShort = JS_DAY_TO_SHORT[(at.getDay() + 6) % 7]
+  const nowMinutes = at.getHours() * 60 + at.getMinutes()
+  const segments = toMinuteSegments(rule.startTime, rule.endTime)
+
+  if (segments.length === 0) {
+    return rule.days.includes(todayShort)
+  }
+
+  if (segments.length === 2) {
+    const [eveningSeg, morningSeg] = segments
+    return (
+      (rule.days.includes(todayShort) &&
+        nowMinutes >= eveningSeg[0] &&
+        nowMinutes < eveningSeg[1]) ||
+      (rule.days.includes(yesterdayShort) &&
+        nowMinutes >= morningSeg[0] &&
+        nowMinutes < morningSeg[1])
+    )
+  }
+
+  const [segStart, segEnd] = segments[0]
+  return rule.days.includes(todayShort) && nowMinutes >= segStart && nowMinutes < segEnd
+}
+
 export function getEffectiveUnitPrice(
   unit: ResourceRow,
   room: ResourceRow | null,
   rules: PricingRuleRecord[],
+  at: Date = new Date(),
 ): EffectiveUnitPrice {
   const baseRate = Math.max(0, Number(unit.hourly_rate ?? 0))
   const appliedRules: AppliedPricingRule[] = []
 
   for (const rule of rules) {
-    if (!rule.isActive) continue
+    if (!isRuleActiveAt(rule, at)) continue
     if (rule.resourceId === unit.id) {
       appliedRules.push({ rule, source: "direct" })
     } else if (
@@ -616,7 +651,6 @@ export function findPricingRuleOverlaps(
 
   for (const other of existingTemplates) {
     if (other.id === candidate.id) continue
-    if (other.type !== candidate.type) continue
     if (!other.isActive) continue
     if (other.assignedIds.length === 0 || other.days.length === 0) continue
 

@@ -58,6 +58,46 @@ import { cn } from "@/lib/utils"
 
 const PUBLIC_FEED_KEY = ["live-feed", "public"] as const
 
+function countCommentSubtree(node: FeedCommentView): number {
+  return 1 + node.replies.reduce((sum, child) => sum + countCommentSubtree(child), 0)
+}
+
+function updateCommentNode(
+  nodes: readonly FeedCommentView[],
+  commentId: string,
+  body: string,
+): FeedCommentView[] {
+  return nodes.map((node) =>
+    node.id === commentId
+      ? { ...node, body, updated_at: new Date().toISOString() }
+      : node.replies.length > 0
+        ? { ...node, replies: updateCommentNode(node.replies, commentId, body) }
+        : node,
+  )
+}
+
+function removeCommentNode(
+  nodes: readonly FeedCommentView[],
+  commentId: string,
+): { nodes: FeedCommentView[]; removedCount: number } {
+  let removedCount = 0
+  const next: FeedCommentView[] = []
+  for (const node of nodes) {
+    if (node.id === commentId) {
+      removedCount += countCommentSubtree(node)
+      continue
+    }
+    if (node.replies.length > 0) {
+      const nested = removeCommentNode(node.replies, commentId)
+      removedCount += nested.removedCount
+      next.push(nested.removedCount > 0 ? { ...node, replies: nested.nodes } : node)
+    } else {
+      next.push(node)
+    }
+  }
+  return { nodes: next, removedCount }
+}
+
 export function LiveFeedPage() {
   const { user, profile, isAuthenticated } = useAuth()
   const router = useRouter()
@@ -141,7 +181,24 @@ export function LiveFeedPage() {
     setSendingCommentFor(postId)
     setError(null)
     try {
-      await createPostComment({ postId, userId: user.id, body })
+      const created = await createPostComment({ postId, userId: user.id, body })
+      const newComment: FeedCommentView = {
+        ...created,
+        authorName: profile?.name?.trim() || "You",
+        isOwnerReply: false,
+        replies: [],
+      }
+      queryClient.setQueryData<FeedPostView[]>(queryKey, (prev = []) =>
+        prev.map((post) => {
+          if (post.id !== postId) return post
+          if (post.comments.some((c) => c.id === newComment.id)) return post
+          return {
+            ...post,
+            commentCount: post.commentCount + 1,
+            comments: [...post.comments, newComment],
+          }
+        }),
+      )
       setCommentDrafts((prev) => ({ ...prev, [postId]: "" }))
       setNotice("Comment posted.")
       void queryClient.invalidateQueries({ queryKey })
@@ -160,6 +217,13 @@ export function LiveFeedPage() {
     setError(null)
     try {
       await updatePostComment({ commentId: editingComment.id, body: trimmed })
+      const targetId = editingComment.id
+      queryClient.setQueryData<FeedPostView[]>(queryKey, (prev = []) =>
+        prev.map((post) => ({
+          ...post,
+          comments: updateCommentNode(post.comments, targetId, trimmed),
+        })),
+      )
       setEditingComment(null)
       setNotice("Comment updated.")
       void queryClient.invalidateQueries({ queryKey })
@@ -175,6 +239,17 @@ export function LiveFeedPage() {
     setError(null)
     try {
       await deletePostComment(commentId)
+      queryClient.setQueryData<FeedPostView[]>(queryKey, (prev = []) =>
+        prev.map((post) => {
+          const result = removeCommentNode(post.comments, commentId)
+          if (result.removedCount === 0) return post
+          return {
+            ...post,
+            commentCount: Math.max(0, post.commentCount - result.removedCount),
+            comments: result.nodes,
+          }
+        }),
+      )
       setNotice("Comment deleted.")
       void queryClient.invalidateQueries({ queryKey })
     } catch (err) {
@@ -247,11 +322,23 @@ export function LiveFeedPage() {
 
     setSubmittingReg(true)
     try {
+      const targetPostId = registerPost.id
       await submitPostRegistration({
-        postId: registerPost.id,
+        postId: targetPostId,
         userId: user.id,
         responses: regResponses,
       })
+      queryClient.setQueryData<FeedPostView[]>(queryKey, (prev = []) =>
+        prev.map((post) =>
+          post.id === targetPostId
+            ? {
+                ...post,
+                alreadyRegistered: true,
+                registrationCount: post.registrationCount + 1,
+              }
+            : post,
+        ),
+      )
       setRegisterPost(null)
       setRegResponses({})
       setNotice("You're registered! The venue owner can now see your submission.")

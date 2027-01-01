@@ -331,7 +331,7 @@ export function VenueReviewsSection({ venueId, venueName }: VenueReviewsSectionP
               Sign in with your player account to rate {venueName} and post a verified review.
             </p>
             <Button asChild size="sm" className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90">
-              <Link href="/sign-in">Sign in to review</Link>
+              <Link href="/auth/sign-in">Sign in to review</Link>
             </Button>
           </div>
         )}
@@ -386,6 +386,21 @@ export function VenueReviewsSection({ venueId, venueName }: VenueReviewsSectionP
               <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-foreground/90">
                 {review.comment}
               </p>
+              {review.ownerReply ? (
+                <div className="mt-3 space-y-1 rounded-xl border border-[#a21c78]/30 bg-[#a21c78]/[0.08] p-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Badge className="bg-[#a21c78] px-1.5 py-0 text-[10px] font-semibold text-white">
+                      Owner
+                    </Badge>
+                    <span className="text-[11px] text-muted-foreground">
+                      {venueName} &middot; {formatReviewDate(review.ownerReply.updatedAt)}
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-line text-xs leading-relaxed text-foreground/90">
+                    {review.ownerReply.body}
+                  </p>
+                </div>
+              ) : null}
             </article>
           ))}
 

@@ -196,7 +196,7 @@ function classifyError(params: {
   const lowerMsg = (rawMessage ?? "").toLowerCase()
   const codeUpper = (providerCode ?? "").toUpperCase()
 
-  if (isNetworkOrOfflineError(errName, rawMessage ?? "", httpStatus)) {
+  if (!providerCode && isNetworkOrOfflineError(errName, rawMessage ?? "", httpStatus)) {
     return {
       code: "SERVICE_UNAVAILABLE",
       retryable: true,

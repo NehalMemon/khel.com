@@ -27,8 +27,9 @@ import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import { BranchSelector } from "@/components/partner/branch-selector"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
-import { WEEKDAYS, type DayOfWeek, type WeeklyOperatingHours } from "@/lib/database.types"
+import { WEEKDAYS, type DayOfWeek, type Json, type WeeklyOperatingHours } from "@/lib/database.types"
 import { normalizeError, type AppError } from "@/lib/errors"
+import { hasValidOperatingHours, updateVenueOperatingHours } from "@/lib/queries/partner"
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
 import { cn } from "@/lib/utils"
 
@@ -392,11 +393,20 @@ export default function PartnerHoursPage() {
     try {
       if (isLocalBranch(activeVenue.id)) {
         updateLocalBranch(activeVenue.id, { operating_hours: payload })
+      } else if (hasValidOperatingHours(payload)) {
+        await updateVenueOperatingHours(activeVenue.id, payload)
+        await queryClient.invalidateQueries({ queryKey: ["partner", "venues"] })
       } else {
+        // Fallback for overnight (close <= open) or all-closed schedules until partner.ts supports them.
+        const jsonPayload: Record<string, Json> = {}
+        for (const day of WEEKDAYS) {
+          const entry = payload[day]
+          jsonPayload[day] = entry ? { open: entry.open, close: entry.close } : null
+        }
         const supabase = getSupabaseBrowserClient()
         const { error: updateErr } = await supabase
           .from("venues")
-          .update({ operating_hours: payload as never })
+          .update({ operating_hours: jsonPayload })
           .eq("id", activeVenue.id)
         if (updateErr) throw updateErr
         await queryClient.invalidateQueries({ queryKey: ["partner", "venues"] })

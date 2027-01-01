@@ -45,9 +45,10 @@ export function BranchSelector({
       (b) =>
         b.name.toLowerCase().includes(q) ||
         b.address.toLowerCase().includes(q) ||
-        b.status.toLowerCase().includes(q),
+        b.status.toLowerCase().includes(q) ||
+        (branchesById[b.id]?.areaLabel?.toLowerCase().includes(q) ?? false),
     )
-  }, [venues, query])
+  }, [venues, branchesById, query])
 
   if (venues.length <= 1) return null
 

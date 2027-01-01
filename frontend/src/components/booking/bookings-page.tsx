@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { CalendarDays, CreditCard, ReceiptText, XCircle } from "lucide-react"
+import { CalendarDays, CreditCard, ReceiptText, Ticket, XCircle } from "lucide-react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -34,7 +34,85 @@ export function BookingsPage() {
       {bookingsQuery.isPending ? <LoadingState label="Loading your bookings" /> : null}
       {bookingsQuery.isError ? <Notice tone="error" title="Could not load bookings" className="mt-6">{bookingsQuery.error.message}</Notice> : null}
       {!bookingsQuery.isPending && !bookingsQuery.isError && bookingsQuery.data.length === 0 ? <EmptyState className="mt-8" title="No bookings yet" description="Your confirmed court reservations will show up here." action={<Button asChild><Link href="/">Explore venues</Link></Button>} /> : null}
-      <div className="mt-8 grid gap-4">{bookingsQuery.data?.map((booking) => <Card key={booking.id}><CardHeader className="border-b"><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start"><div><CardTitle className="flex items-center gap-2"><ReceiptText className="size-4 text-primary" />{booking.booking_ref}</CardTitle><p className="mt-1 text-sm text-muted-foreground">Booked {formatDateTime(booking.created_at)}</p></div><div className="flex gap-2"><StatusBadge status={booking.status} /><StatusBadge status={booking.payment_status} /></div></div></CardHeader><CardContent className="grid gap-4 pt-5 sm:grid-cols-3"><div className="flex items-center gap-2 text-sm"><CalendarDays className="size-4 text-muted-foreground" /><span>Court booking</span></div>        <div className="flex items-center gap-2 text-sm"><CreditCard className="size-4 text-muted-foreground" /><span className="font-medium tabular-nums">{formatCurrency(booking.total_charged)}</span></div><div className="flex items-center justify-end gap-2 sm:justify-start"><Button variant="outline" size="sm" asChild><Link href={`/bookings/confirmation/${booking.booking_ref}`}>View details</Link></Button>{booking.status === "confirmed" ? <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={cancelMutation.isPending} onClick={() => cancelBooking(booking.id)}><XCircle />Cancel</Button> : null}</div></CardContent></Card>)}</div>
+      <div className="mt-8 grid gap-4">
+        {bookingsQuery.data?.map((booking) => {
+          const isPaid = booking.payment_status === "paid"
+          const isWalkIn = booking.booking_source === "walk_in"
+          const isRefundRequired = Boolean(booking.needs_refund)
+          const hasTicket =
+            !isRefundRequired &&
+            (isPaid || isWalkIn) &&
+            (booking.status === "confirmed" ||
+              booking.status === "checked_in" ||
+              booking.status === "completed")
+          const canCancel =
+            !isRefundRequired &&
+            (booking.status === "confirmed" || booking.status === "pending")
+          return (
+            <Card key={booking.id}>
+              <CardHeader className="border-b">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                  <div>
+                    <CardTitle className="flex items-center gap-2">
+                      <ReceiptText className="size-4 text-primary" />
+                      {booking.booking_ref}
+                    </CardTitle>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Booked {formatDateTime(booking.created_at)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <StatusBadge status={booking.status} />
+                    <StatusBadge status={booking.payment_status} />
+                    {isRefundRequired ? (
+                      <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+                        Refund required
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="grid gap-4 pt-5 sm:grid-cols-3">
+                <div className="flex items-center gap-2 text-sm">
+                  <CalendarDays className="size-4 text-muted-foreground" />
+                  <span>{isWalkIn ? "Walk-in booking" : "Court booking"}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <CreditCard className="size-4 text-muted-foreground" />
+                  <span className="font-medium tabular-nums">
+                    {formatCurrency(booking.total_charged)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2 sm:justify-start">
+                  {hasTicket ? (
+                    <Button size="sm" asChild className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90">
+                      <Link href={`/bookings/${booking.id}/ticket`}>
+                        <Ticket className="size-3.5" />
+                        Ticket
+                      </Link>
+                    </Button>
+                  ) : null}
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href={`/bookings/confirmation/${booking.booking_ref}`}>View details</Link>
+                  </Button>
+                  {canCancel ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      disabled={cancelMutation.isPending}
+                      onClick={() => cancelBooking(booking.id)}
+                    >
+                      <XCircle />
+                      Cancel
+                    </Button>
+                  ) : null}
+                </div>
+              </CardContent>
+            </Card>
+          )
+        })}
+      </div>
     </main>
   )
 }

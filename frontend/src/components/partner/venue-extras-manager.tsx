@@ -5,6 +5,7 @@ import { LoaderCircle, PackagePlus, Pencil, Plus, Trash2, X } from "lucide-react
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -14,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { Notice } from "@/components/app/notice"
 import {
   useDeleteVenueExtraMutation,
@@ -21,8 +23,9 @@ import {
   useVenueExtras,
 } from "@/hooks/use-partner-data"
 import type { ResourceRow } from "@/lib/database.types"
+import { normalizeError, type AppError } from "@/lib/errors"
 import type { VenueExtraWithResources } from "@/lib/queries/partner"
-import { formatCurrency, getErrorMessage } from "@/lib/utils"
+import { formatCurrency } from "@/lib/utils"
 
 type ExtraFormState = {
   id: string | null
@@ -60,7 +63,7 @@ export function VenueExtrasManager({
   const deleteMutation = useDeleteVenueExtraMutation()
 
   const [form, setForm] = useState<ExtraFormState | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const resourceMap = new Map(resources.map((r) => [r.id, r]))
@@ -101,11 +104,28 @@ export function VenueExtrasManager({
 
     const price = Number(form.price)
     if (!form.name.trim() || !Number.isFinite(price) || price <= 0) {
-      setError("Enter an extra name and a positive price in PKR.")
+      setError(
+        normalizeError("Enter an extra name and a positive price in PKR.", {
+          source: "ui",
+          operation: "validate_venue_extra",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
     if (form.scope === "selected_resources" && form.resourceIds.length === 0) {
-      setError("Select at least one Zone or Unit when scoping an extra to selected resources.")
+      setError(
+        normalizeError(
+          "Select at least one Zone or Unit when scoping an extra to selected resources.",
+          {
+            source: "ui",
+            operation: "validate_venue_extra",
+            httpStatus: 400,
+            log: false,
+          },
+        ),
+      )
       return
     }
 
@@ -126,7 +146,7 @@ export function VenueExtrasManager({
       setNotice(form.id ? `Updated "${form.name.trim()}".` : `Added "${form.name.trim()}".`)
       setForm(null)
     } catch (err) {
-      setError(getErrorMessage(err))
+      setError(normalizeError(err, { source: "supabase_db", operation: "save_venue_extra" }))
     }
   }
 
@@ -138,7 +158,7 @@ export function VenueExtrasManager({
       setNotice(`Removed "${extra.name}".`)
       if (form?.id === extra.id) setForm(null)
     } catch (err) {
-      setError(getErrorMessage(err))
+      setError(normalizeError(err, { source: "supabase_db", operation: "delete_venue_extra" }))
     }
   }
 
@@ -171,8 +191,24 @@ export function VenueExtrasManager({
       </CardHeader>
 
       <CardContent className="space-y-4 pt-4">
-        {error ? <Notice tone="error" title="Action failed">{error}</Notice> : null}
-        {notice ? <Notice tone="success" title="Saved">{notice}</Notice> : null}
+        {error ? (
+          <ErrorAlert
+            error={error}
+            operation={error.operation}
+            title="Action failed"
+            onDismiss={() => setError(null)}
+          />
+        ) : null}
+        {notice ? (
+          <Notice
+            tone="success"
+            title="Saved"
+            autoDismissMs={5000}
+            onDismiss={() => setNotice(null)}
+          >
+            {notice}
+          </Notice>
+        ) : null}
 
         {form ? (
           <form
@@ -287,11 +323,9 @@ export function VenueExtrasManager({
                           key={resource.id}
                           className="flex cursor-pointer items-center gap-2 rounded-md border border-white/[0.08] bg-[#222226] px-2.5 py-2 text-xs hover:border-primary/40"
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={checked}
-                            onChange={() => toggleResource(resource.id)}
-                            className="accent-primary"
+                            onCheckedChange={() => toggleResource(resource.id)}
                           />
                           <span className="truncate font-medium">{resource.name}</span>
                           <Badge variant="outline" className="ml-auto text-[10px]">
@@ -307,13 +341,11 @@ export function VenueExtrasManager({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.isActive}
-                  onChange={(e) =>
-                    setForm((p) => (p ? { ...p, isActive: e.target.checked } : p))
+                  onCheckedChange={(checked) =>
+                    setForm((p) => (p ? { ...p, isActive: checked === true } : p))
                   }
-                  className="accent-primary"
                 />
                 Active in customer checkout
               </label>

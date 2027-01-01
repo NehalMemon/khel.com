@@ -50,9 +50,9 @@ const resourceFields =
 const publicSlotFields =
   "id, court_id, date, start_time, end_time, status"
 const customerBookingFields =
-  "id, booking_ref, customer_id, slot_id, resource_id, venue_id, status, payment_status, total_charged, created_at, updated_at, start_time, end_time"
+  "id, booking_ref, booking_source, customer_id, slot_id, resource_id, venue_id, status, payment_status, needs_refund, refund_reason, total_charged, created_at, updated_at, start_time, end_time"
 const bookingActionFields =
-  "id, booking_ref, slot_id, resource_id, venue_id, status, payment_status, total_charged, created_at, updated_at, start_time, end_time"
+  "id, booking_ref, booking_source, slot_id, resource_id, venue_id, status, payment_status, needs_refund, refund_reason, total_charged, created_at, updated_at, start_time, end_time"
 
 function requireConfigured(): void {
   if (!isSupabaseConfigured()) {

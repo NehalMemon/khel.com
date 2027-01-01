@@ -40,10 +40,10 @@ import {
 } from "@/lib/partner-occupancy"
 import {
   formatCompactPkr,
+  formatRuleValueBadge,
   getEffectiveUnitPrice,
   getExtrasForResource,
   getRoomActiveRules,
-  isDiscountRule,
   type PricingRuleRecord,
 } from "@/lib/partner-pricing"
 import type { VenueExtraWithResources } from "@/lib/queries/partner"
@@ -324,9 +324,7 @@ export function ResourceInspectorDrawer({
                       <p className="text-[10px] text-muted-foreground">Direct · Entire Room</p>
                     </div>
                     <Badge className="shrink-0 bg-[#a21c78]/12 text-[10px] font-semibold tabular-nums text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
-                      {isDiscountRule(rule)
-                        ? `-${formatCompactPkr(rule.rate)}`
-                        : `${formatCompactPkr(rule.rate)}/hr`}
+                      {formatRuleValueBadge(rule)}
                     </Badge>
                   </div>
                 ))}
@@ -437,7 +435,7 @@ export function ResourceInspectorDrawer({
           </div>
 
           <div className="flex flex-wrap gap-2 border-t border-border/70 pt-3">
-            {onDuplicateRoom ? (
+            {selectedResource.is_zone && onDuplicateRoom ? (
               <Button
                 type="button"
                 size="sm"
@@ -744,9 +742,7 @@ export function ResourceInspectorDrawer({
                       </p>
                     </div>
                     <Badge className="shrink-0 bg-[#a21c78]/12 text-[10px] font-semibold tabular-nums text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
-                      {isDiscountRule(rule)
-                        ? `-${formatCompactPkr(rule.rate)}`
-                        : `${formatCompactPkr(rule.rate)}/hr`}
+                      {formatRuleValueBadge(rule)}
                     </Badge>
                   </div>
                 ))}
@@ -790,7 +786,7 @@ export function ResourceInspectorDrawer({
           ) : null}
 
           <div className="flex flex-wrap gap-2 border-t border-border/70 pt-3">
-            {onDuplicateRoom ? (
+            {selectedResource.is_zone && onDuplicateRoom ? (
               <Button
                 type="button"
                 size="sm"

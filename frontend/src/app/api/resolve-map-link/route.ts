@@ -12,6 +12,69 @@ const requestSchema = z.object({
 
 const MAX_REDIRECT_HOPS = 6
 const FETCH_TIMEOUT_MS = 6000
+const RATE_LIMIT_WINDOW_MS = 60_000
+const RATE_LIMIT_MAX_REQUESTS = 20
+const RATE_LIMIT_MAX_BUCKETS = 1000
+
+const requestLogByIp = new Map<string, number[]>()
+
+function getClientIp(request: Request): string {
+  const forwardedFor = request.headers.get("x-forwarded-for")
+  if (forwardedFor) {
+    const firstIp = forwardedFor.split(",")[0]?.trim()
+    if (firstIp) return firstIp
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim()
+  if (realIp) return realIp
+  return "unknown"
+}
+
+function pruneRateLimitBuckets(now: number): void {
+  const cutoff = now - RATE_LIMIT_WINDOW_MS
+  for (const [ip, timestamps] of requestLogByIp) {
+    const active = timestamps.filter((ts) => ts > cutoff)
+    if (active.length === 0) {
+      requestLogByIp.delete(ip)
+    } else if (active.length !== timestamps.length) {
+      requestLogByIp.set(ip, active)
+    }
+  }
+
+  while (requestLogByIp.size >= RATE_LIMIT_MAX_BUCKETS) {
+    const oldestKey = requestLogByIp.keys().next().value
+    if (oldestKey === undefined) break
+    requestLogByIp.delete(oldestKey)
+  }
+}
+
+function checkRateLimit(
+  ip: string,
+): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+  const now = Date.now()
+  const cutoff = now - RATE_LIMIT_WINDOW_MS
+  const existing = (requestLogByIp.get(ip) ?? []).filter((ts) => ts > cutoff)
+
+  if (existing.length >= RATE_LIMIT_MAX_REQUESTS) {
+    requestLogByIp.delete(ip)
+    requestLogByIp.set(ip, existing)
+    const oldestInWindow = existing[0] ?? now
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldestInWindow + RATE_LIMIT_WINDOW_MS - now) / 1000),
+    )
+    return { allowed: false, retryAfterSeconds }
+  }
+
+  if (requestLogByIp.has(ip)) {
+    requestLogByIp.delete(ip)
+  } else if (requestLogByIp.size >= RATE_LIMIT_MAX_BUCKETS) {
+    pruneRateLimitBuckets(now)
+  }
+
+  existing.push(now)
+  requestLogByIp.set(ip, existing)
+  return { allowed: true }
+}
 
 function extractCoordsFromResolvedUrl(resolvedUrl: string): { lat: number; lng: number } | null {
   const direct = parseGoogleMapsCoords(resolvedUrl)
@@ -38,6 +101,20 @@ function isAllowedInitialMapsUrl(raw: string): URL | null {
 }
 
 export async function POST(request: Request) {
+  const rateLimit = checkRateLimit(getClientIp(request))
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: "Too many map link resolution requests. Please try again shortly.",
+        code: "RATE_LIMITED",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
+      },
+    )
+  }
+
   let body: unknown
   try {
     body = await request.json()
@@ -60,7 +137,8 @@ export async function POST(request: Request) {
   if (!initialUrl) {
     return NextResponse.json(
       {
-        error: "Only Google Maps links (maps.app.goo.gl, goo.gl/maps, google.com/maps) are allowed.",
+        error:
+          "Only Google Maps links (maps.app.goo.gl, goo.gl/maps, https://google.com/maps) are allowed.",
         code: "DISALLOWED_HOST",
       },
       { status: 400 },
@@ -150,7 +228,11 @@ export async function POST(request: Request) {
       { error: SHORT_MAPS_FALLBACK_HINT, code: "COORDS_NOT_FOUND" },
       { status: 422 },
     )
-  } catch {
+  } catch (error: unknown) {
+    console.error("[KHEL_API][resolve-map-link]", {
+      host: initialUrl.hostname,
+      error: error instanceof Error ? error.message : String(error),
+    })
     return NextResponse.json(
       { error: SHORT_MAPS_FALLBACK_HINT, code: "RESOLVE_FAILED" },
       { status: 502 },

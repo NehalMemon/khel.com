@@ -1,4 +1,5 @@
 export type RegistrationFieldType = "text" | "phone" | "number" | "dropdown"
+export type PostStatus = "draft" | "scheduled" | "published"
 
 export interface RegistrationField {
   id: string
@@ -18,6 +19,9 @@ export interface VenuePostRecord {
   has_registration: boolean
   registration_title: string | null
   registration_fields: RegistrationField[]
+  status: PostStatus
+  scheduled_for: string | null
+  published_at: string | null
   created_at: string
   updated_at: string
 }
@@ -53,6 +57,9 @@ export interface VenuePostRegistrationRecord {
   user_id: string
   responses: Record<string, string>
   created_at: string
+  playerName?: string | null
+  playerEmail?: string | null
+  playerPhone?: string | null
 }
 
 export interface FeedCommentView extends VenuePostCommentRecord {
@@ -226,10 +233,12 @@ export function buildCommentThreads(
   venueName: string,
   currentUserId: string | null,
   currentUserName: string | null,
+  venueMemberUserIds?: ReadonlySet<string>,
 ): FeedCommentView[] {
   const mapped = new Map<string, FeedCommentView>()
   for (const row of flatComments) {
-    const isOwnerReply = row.user_id === postAuthorId
+    const isOwnerReply =
+      row.user_id === postAuthorId || Boolean(venueMemberUserIds?.has(row.user_id))
     const authorName = isOwnerReply
       ? venueName
       : currentUserId && row.user_id === currentUserId
@@ -254,4 +263,64 @@ export function buildCommentThreads(
     }
   }
   return roots
+}
+
+export function normalizePostStatus(value: unknown): PostStatus {
+  if (value === "draft" || value === "scheduled") return value
+  return "published"
+}
+
+export function validateScheduledFor(
+  isoOrLocal: string | null | undefined,
+  nowMs: number = Date.now(),
+): ValidationOutcome {
+  if (!isoOrLocal || !isoOrLocal.trim()) {
+    return { valid: false, error: "Pick a date and time to schedule this post." }
+  }
+  const ts = Date.parse(isoOrLocal)
+  if (!Number.isFinite(ts)) {
+    return { valid: false, error: "Enter a valid schedule date and time." }
+  }
+  if (ts <= nowMs) {
+    return { valid: false, error: "Scheduled time must be in the future." }
+  }
+  return { valid: true, error: null }
+}
+
+export function promoteDueScheduledPosts<
+  T extends Pick<VenuePostRecord, "id" | "status" | "scheduled_for" | "published_at">,
+>(
+  posts: readonly T[],
+  nowMs: number = Date.now(),
+): { posts: T[]; promotedCount: number; promotedIds: string[] } {
+  const promotedIds: string[] = []
+  const next = posts.map((post): T => {
+    if (post.status !== "scheduled" || !post.scheduled_for) return post
+    const dueMs = Date.parse(post.scheduled_for)
+    if (!Number.isFinite(dueMs) || dueMs > nowMs) return post
+    promotedIds.push(post.id)
+    return {
+      ...post,
+      status: "published",
+      published_at: post.scheduled_for,
+    }
+  })
+  return {
+    posts: next,
+    promotedCount: promotedIds.length,
+    promotedIds,
+  }
+}
+
+export function formatScheduledLabel(iso: string | null | undefined): string {
+  if (!iso) return ""
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return ""
+  return parsed.toLocaleString("en-PK", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  })
 }

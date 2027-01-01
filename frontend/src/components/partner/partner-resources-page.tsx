@@ -1,10 +1,11 @@
 "use client"
 
 import { useAuth } from "@/components/auth/auth-provider"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
-import { Notice } from "@/components/app/notice"
 import { ResourceDesigner } from "@/components/partner/resource-designer"
 import { usePartnerVenues } from "@/hooks/use-partner-data"
+import { normalizeError } from "@/lib/errors"
 
 export function PartnerResourcesPage() {
   const { profile } = useAuth()
@@ -26,9 +27,14 @@ export function PartnerResourcesPage() {
 
       {venuesQuery.isPending ? <LoadingState label="Loading inventory" /> : null}
       {venuesQuery.isError ? (
-        <Notice tone="error" title="Could not load inventory">
-          {venuesQuery.error.message}
-        </Notice>
+        <ErrorAlert
+          error={normalizeError(venuesQuery.error, {
+            source: "supabase_db",
+            operation: "load_partner_resources",
+          })}
+          title="Could not load inventory"
+          onRetry={() => void venuesQuery.refetch()}
+        />
       ) : null}
       {!venuesQuery.isPending && venues.length === 0 ? (
         <EmptyState

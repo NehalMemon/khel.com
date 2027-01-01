@@ -59,16 +59,19 @@ export function parseGoogleMapsCoords(raw: string): MapCoordinates | null {
   return null
 }
 
+function isShortGoogleMapsHost(host: string, path: string): boolean {
+  if (host === "maps.app.goo.gl") return true
+  if (host === "goo.gl" && path.startsWith("/maps")) return true
+  return false
+}
+
 export function isShortGoogleMapsLink(raw: string): boolean {
   const trimmed = raw.trim()
   if (!trimmed) return false
   try {
     const parsed = new URL(trimmed)
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false
-    const host = parsed.hostname.toLowerCase()
-    if (host === "maps.app.goo.gl") return true
-    if (host === "goo.gl" && parsed.pathname.toLowerCase().startsWith("/maps")) return true
-    return false
+    return isShortGoogleMapsHost(parsed.hostname.toLowerCase(), parsed.pathname.toLowerCase())
   } catch {
     return false
   }
@@ -81,12 +84,18 @@ export function parseAllowedGoogleMapsUrl(raw: string): URL | null {
   } catch {
     return null
   }
-  if (parsed.protocol !== "https:") return null
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null
   const host = parsed.hostname.toLowerCase()
   const path = parsed.pathname.toLowerCase()
 
-  if (host === "maps.app.goo.gl") return parsed
-  if (host === "goo.gl" && path.startsWith("/maps")) return parsed
+  if (isShortGoogleMapsHost(host, path)) {
+    if (parsed.protocol === "http:") {
+      parsed.protocol = "https:"
+    }
+    return parsed
+  }
+
+  if (parsed.protocol !== "https:") return null
   if (host === "maps.google.com") return parsed
   if ((host === "google.com" || host === "www.google.com") && path.startsWith("/maps")) {
     return parsed

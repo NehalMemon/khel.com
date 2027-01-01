@@ -44,7 +44,7 @@ function isMissingColumnError(error: { message?: string } | null, column: string
 }
 const slotFields = "id, court_id, date, start_time, end_time, status, held_by, held_until"
 const partnerBookingFields =
-  "id, booking_ref, slot_id, resource_id, venue_id, status, payment_status, total_charged, venue_payout_amount, start_time, end_time, created_at, updated_at"
+  "id, booking_ref, booking_source, check_in_code, check_in_method, checked_in_at, checked_in_by, slot_id, resource_id, venue_id, status, payment_status, needs_refund, refund_reason, total_charged, venue_payout_amount, start_time, end_time, created_at, updated_at"
 
 export type VenueWithResources = VenueRow & { resources: ResourceRow[] }
 /** @deprecated Pre-migration alias kept so older imports keep compiling. */
@@ -53,7 +53,10 @@ export type PublicSlotRow = Omit<SlotRow, "held_by" | "held_until">
 export type PartnerBookingRow = Omit<
   BookingRow,
   "customer_id" | "payment_gateway_ref" | "commission_amount_snapshot"
->
+> & {
+  customer_name?: string | null
+  customer_phone?: string | null
+}
 
 /** Venue-owner-writable columns. `status` is intentionally excluded. */
 export type PartnerVenueValues = Omit<VenueInsert, "owner_id" | "status">
@@ -201,14 +204,16 @@ export function hasValidOperatingHours(raw: unknown): boolean {
     if (!allowedDays.has(key)) return false
     if (entry === null || entry === undefined) continue
     if (typeof entry !== "object" || Array.isArray(entry)) return false
-    const open = (entry as Record<string, unknown>).open
-    const close = (entry as Record<string, unknown>).close
+    const rec = entry as Record<string, unknown>
+    const open = rec.open
+    const close = rec.close
+    const is24h = Boolean(rec.is_24h)
     if (
       typeof open !== "string" ||
       typeof close !== "string" ||
       !TIME_24H_RE.test(open) ||
       !TIME_24H_RE.test(close) ||
-      open >= close
+      (open === close && !is24h)
     ) {
       return false
     }
@@ -224,13 +229,17 @@ export async function updateVenueOperatingHours(
 ): Promise<VenueRow> {
   requireConfigured()
   if (!hasValidOperatingHours(operatingHours)) {
-    throw new Error("Enable at least one open day with an opening time earlier than closing time.")
+    throw new Error("Enable at least one open day with valid opening and closing times.")
   }
   const payload: Record<string, Json> = {}
   for (const day of WEEKDAYS) {
     const entry = operatingHours[day]
-    if (entry && TIME_24H_RE.test(entry.open) && TIME_24H_RE.test(entry.close) && entry.open < entry.close) {
-      payload[day] = { open: entry.open, close: entry.close }
+    if (!entry) continue
+    const is24h = Boolean((entry as { is_24h?: boolean }).is_24h)
+    if (TIME_24H_RE.test(entry.open) && TIME_24H_RE.test(entry.close) && (entry.open !== entry.close || is24h)) {
+      payload[day] = is24h
+        ? { open: entry.open, close: entry.close, is_24h: true }
+        : { open: entry.open, close: entry.close }
     }
   }
   const { data, error } = await getSupabaseBrowserClient()
@@ -375,29 +384,87 @@ export async function setOwnerSlotStatus(
 /* Bookings                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export async function fetchOwnedBookings(ownerId: string): Promise<PartnerBookingRow[]> {
-  const venues = await fetchOwnedVenues(ownerId)
-  if (!isSupabaseConfigured() || venues.length === 0) return []
+export async function fetchBookingsForVenues(venueIds: string[]): Promise<PartnerBookingRow[]> {
+  const validIds = venueIds.filter((id) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+  )
+  if (!isSupabaseConfigured() || validIds.length === 0) return []
   const { data, error } = await getSupabaseBrowserClient()
     .from("bookings")
     .select(partnerBookingFields)
-    .in(
-      "venue_id",
-      venues.map((venue) => venue.id),
-    )
+    .in("venue_id", validIds)
     .order("created_at", { ascending: false })
   handleError(error)
   return (data ?? []) as PartnerBookingRow[]
+}
+
+export async function fetchOwnedBookings(ownerId: string): Promise<PartnerBookingRow[]> {
+  const venues = await fetchOwnedVenues(ownerId)
+  return fetchBookingsForVenues(venues.map((venue) => venue.id))
 }
 
 export type VenueAnalyticsSummary = {
   total_earnings_pkr: number
   extras_earnings_pkr: number
   total_bookings: number
+  completed_bookings?: number
   cancelled_bookings: number
+  no_show_bookings?: number
+  online_bookings_count?: number
+  online_revenue_pkr?: number
+  walk_in_bookings_count?: number
+  walk_in_revenue_pkr?: number
+  platform_fee_rate?: number
+  platform_fee_pkr?: number
+  net_payout_pkr?: number
+  settled_payout_pkr?: number
   avg_booking_value_pkr: number
   active_units_count: number
   maintenance_units_count: number
+}
+
+export type PayoutStatus = "pending" | "processing" | "paid" | "failed"
+
+export type PartnerPayoutRow = {
+  id: string
+  venue_id: string
+  owner_id: string
+  period_start: string
+  period_end: string
+  gross_amount: number
+  platform_fee: number
+  net_amount: number
+  currency: string
+  status: PayoutStatus
+  payout_method: string | null
+  reference_code: string | null
+  paid_at: string | null
+  created_at: string
+}
+
+export async function fetchPartnerPayouts(venueIds: string[]): Promise<PartnerPayoutRow[]> {
+  const validIds = venueIds.filter((id) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+  )
+  if (!isSupabaseConfigured() || validIds.length === 0) return []
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("partner_payouts")
+    .select(
+      "id, venue_id, owner_id, period_start, period_end, gross_amount, platform_fee, net_amount, currency, status, payout_method, reference_code, paid_at, created_at",
+    )
+    .in("venue_id", validIds)
+    .order("period_start", { ascending: false })
+  handleError(error)
+  return (data ?? []).map((row) => ({
+    ...row,
+    gross_amount: Number(row.gross_amount ?? 0),
+    platform_fee: Number(row.platform_fee ?? 0),
+    net_amount: Number(row.net_amount ?? 0),
+    status:
+      row.status === "processing" || row.status === "paid" || row.status === "failed"
+        ? row.status
+        : "pending",
+  }))
 }
 
 export type VenueAnalyticsDailyPoint = {
@@ -743,6 +810,7 @@ export async function fetchVenueBookings(
     .eq("venue_id", venueId)
     .neq("status", "cancelled_by_customer")
     .neq("status", "cancelled_by_venue")
+    .neq("status", "expired")
     .order("created_at", { ascending: true })
   handleError(error)
   // Legacy (slot-based) bookings have no `start_time`; they are filtered out
@@ -809,14 +877,14 @@ export async function createWalkInBooking(
 async function setBookingStatus(
   bookingId: string,
   status: BookingStatus,
-  expectedStatus: BookingStatus = "confirmed",
+  allowedFrom: BookingStatus[] = ["confirmed"],
 ): Promise<PartnerBookingRow> {
   requireConfigured()
   const { data, error } = await getSupabaseBrowserClient()
     .from("bookings")
     .update({ status })
     .eq("id", bookingId)
-    .eq("status", expectedStatus)
+    .in("status", allowedFrom)
     .select(partnerBookingFields)
     .single()
   handleError(error)
@@ -824,15 +892,64 @@ async function setBookingStatus(
 }
 
 export function markBookingNoShow(bookingId: string): Promise<PartnerBookingRow> {
-  return setBookingStatus(bookingId, "no_show")
+  return setBookingStatus(bookingId, "no_show", ["confirmed", "pending"])
 }
 
 export function markBookingCompleted(bookingId: string): Promise<PartnerBookingRow> {
-  return setBookingStatus(bookingId, "completed")
+  return setBookingStatus(bookingId, "completed", ["confirmed", "checked_in"])
 }
 
 export function cancelBookingByVenue(bookingId: string): Promise<PartnerBookingRow> {
-  return setBookingStatus(bookingId, "cancelled_by_venue")
+  return setBookingStatus(bookingId, "cancelled_by_venue", ["pending", "confirmed", "checked_in"])
+}
+
+export async function checkInBooking(input: {
+  bookingId: string
+  checkInCode?: string | null
+  checkedInBy?: string | null
+  method?: "staff_code" | "staff_manual"
+}): Promise<PartnerBookingRow> {
+  requireConfigured()
+  let query = getSupabaseBrowserClient()
+    .from("bookings")
+    .update({
+      status: "checked_in",
+      checked_in_at: new Date().toISOString(),
+      checked_in_by: input.checkedInBy ?? null,
+      check_in_method: input.method ?? (input.checkInCode ? "staff_code" : "staff_manual"),
+    })
+    .eq("id", input.bookingId)
+    .in("status", ["confirmed", "pending"])
+
+  if (input.checkInCode && input.checkInCode.trim()) {
+    query = query.eq("check_in_code", input.checkInCode.trim().toUpperCase())
+  }
+
+  const { data, error } = await query.select(partnerBookingFields).single()
+  handleError(error)
+  return data as PartnerBookingRow
+}
+
+export async function extendBookingEndTime(input: {
+  bookingId: string
+  currentEndTime: string
+  extraMinutes: number
+}): Promise<PartnerBookingRow> {
+  requireConfigured()
+  const baseMs = Date.parse(input.currentEndTime)
+  if (!Number.isFinite(baseMs)) {
+    throw new Error("This booking does not have a valid end time to extend.")
+  }
+  const nextEndIso = new Date(baseMs + input.extraMinutes * 60_000).toISOString()
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("bookings")
+    .update({ end_time: nextEndIso })
+    .eq("id", input.bookingId)
+    .in("status", ["confirmed", "checked_in"])
+    .select(partnerBookingFields)
+    .single()
+  handleError(error)
+  return data as PartnerBookingRow
 }
 
 /* -------------------------------------------------------------------------- */
@@ -950,10 +1067,13 @@ export type UploadResult = {
  */
 export async function requestUploadSignature(
   folder: string,
+  venueId?: string,
 ): Promise<CloudinarySignature> {
   requireConfigured()
+  const body: Record<string, unknown> = { folder }
+  if (venueId) body.venue_id = venueId
   const data = await invokeEdgeFunction<CloudinarySignature>("sign-cloudinary-upload", {
-    body: { folder },
+    body,
     operation: "sign_cloudinary_upload",
     fallbackMessage: "Could not start the upload. Please try again.",
   })
@@ -973,8 +1093,9 @@ export async function requestUploadSignature(
 export async function uploadImageToCloudinary(
   file: File,
   folder: string,
+  venueId?: string,
 ): Promise<UploadResult> {
-  const signed = await requestUploadSignature(folder)
+  const signed = await requestUploadSignature(folder, venueId)
   const body = new FormData()
   body.append("file", file)
   body.append("api_key", signed.api_key)

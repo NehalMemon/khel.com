@@ -1,10 +1,11 @@
 "use client"
 
 import { useAuth } from "@/components/auth/auth-provider"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
-import { Notice } from "@/components/app/notice"
 import { CourtManager } from "@/components/partner/court-manager"
 import { usePartnerVenues } from "@/hooks/use-partner-data"
+import { normalizeError } from "@/lib/errors"
 
 export function PartnerCourtsPage() {
   const { profile } = useAuth()
@@ -25,9 +26,14 @@ export function PartnerCourtsPage() {
 
       {venuesQuery.isPending ? <LoadingState label="Loading courts" /> : null}
       {venuesQuery.isError ? (
-        <Notice tone="error" title="Could not load courts">
-          {venuesQuery.error.message}
-        </Notice>
+        <ErrorAlert
+          error={normalizeError(venuesQuery.error, {
+            source: "supabase_db",
+            operation: "load_partner_courts",
+          })}
+          title="Could not load courts"
+          onRetry={() => void venuesQuery.refetch()}
+        />
       ) : null}
       {!venuesQuery.isPending && venues.length === 0 ? (
         <EmptyState

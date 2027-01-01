@@ -21,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -62,7 +63,9 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { ErrorAlert } from "@/components/app/error-alert"
+import { ExportMenu } from "@/components/app/export-menu"
 import { Notice } from "@/components/app/notice"
+import type { ExportColumn } from "@/lib/export-data"
 import { BranchSelector } from "@/components/partner/branch-selector"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import {
@@ -88,6 +91,7 @@ import {
 import {
   formatCompactPkr,
   getEffectiveUnitPrice,
+  getExtrasForResource,
   getRoomWideDiscountBadge,
   readAllPricingRules,
   readExtraConfigs,
@@ -1250,6 +1254,7 @@ export default function PartnerResourcesPage() {
       setNotice(`Saved floor plan layout for ${updates.length} item(s).`)
     } catch (err) {
       setError(normalizeError(err, { source: "supabase_db", operation: "save_layout_positions" }))
+      throw err
     } finally {
       setSavingLayout(false)
     }
@@ -1332,6 +1337,61 @@ export default function PartnerResourcesPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <BranchSelector />
+          <ExportMenu
+            filename={`${activeVenue.name}-rooms-and-units`}
+            sheetName="Rooms & Units"
+            rows={resources}
+            columns={[
+              { header: "Branch", value: () => activeVenue.name },
+              { header: "Room / Unit Name", value: (r) => r.name },
+              { header: "Type", value: (r) => (r.is_zone ? "Room" : "Unit") },
+              {
+                header: "Parent Room",
+                value: (r) => (r.parent_id ? resourceById.get(r.parent_id)?.name ?? "" : ""),
+              },
+              {
+                header: "Status",
+                value: (r) =>
+                  r.operational_status === "maintenance"
+                    ? "Out of Service"
+                    : r.is_active === false
+                      ? "Inactive"
+                      : "Active",
+              },
+              { header: "Base Rate (PKR/hr)", value: (r) => Number(r.hourly_rate ?? 0) },
+              {
+                header: "Pricing Rules Summary",
+                value: (r) =>
+                  allPricingRules
+                    .filter(
+                      (rule) =>
+                        rule.isActive &&
+                        (rule.resourceId === r.id ||
+                          (rule.roomId === r.id && rule.targetScope === "entire_room") ||
+                          (r.parent_id &&
+                            rule.roomId === r.parent_id &&
+                            rule.targetScope === "entire_room")),
+                    )
+                    .map((rule) => rule.name)
+                    .join("; "),
+              },
+              {
+                header: "Extras Summary",
+                value: (r) =>
+                  getExtrasForResource(
+                    r,
+                    r.parent_id ? (resourceById.get(r.parent_id) ?? null) : null,
+                    branchExtras,
+                  )
+                    .map((ex) => ex.name)
+                    .join("; "),
+              },
+            ] satisfies ExportColumn<ResourceRow>[]}
+            onExported={(format, count) =>
+              setNotice(`Exported ${count} room/unit row(s) as ${format.toUpperCase()}.`)
+            }
+            onError={(err) => setError(err)}
+          />
           {canManage ? (
             <>
               <div className="inline-flex items-center gap-1">
@@ -1698,6 +1758,28 @@ export default function PartnerResourcesPage() {
                                 <span className="font-medium tabular-nums text-foreground">
                                   {children.length} {children.length === 1 ? "unit" : "units"}
                                 </span>
+                                {(() => {
+                                  const operationalUnits = children.filter(
+                                    (u) => !zoneMaint && u.operational_status !== "maintenance",
+                                  )
+                                  const occupiedUnits = operationalUnits.filter((u) => {
+                                    const session =
+                                      occupancy.sessions[makeOccupancyKey(activeVenue.id, u.id)]
+                                    if (!session || session.status !== "occupied") return false
+                                    return !getRemainingMinutes(session, occupancy.nowMs).isExpired
+                                  }).length
+                                  return (
+                                    <Badge
+                                      className={
+                                        occupiedUnits > 0
+                                          ? "bg-[#a21c78]/15 text-[10px] font-semibold tabular-nums text-[#a21c78] hover:bg-[#a21c78]/15 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]"
+                                          : "bg-muted text-[10px] font-medium tabular-nums text-muted-foreground hover:bg-muted"
+                                      }
+                                    >
+                                      {occupiedUnits}/{operationalUnits.length} occupied
+                                    </Badge>
+                                  )
+                                })()}
                                 {roomDiscountBadge ? (
                                   <Badge
                                     title={roomDiscountBadge.title}
@@ -2178,7 +2260,7 @@ export default function PartnerResourcesPage() {
                     })
                 : undefined
             }
-            onDuplicateRoom={canManage ? setDuplicateTarget : undefined}
+            onDuplicateRoom={canManage && selectedResource?.is_zone ? setDuplicateTarget : undefined}
             onEditResource={canManage ? openEdit : undefined}
             onToggleMaintenance={
               canToggleMaint
@@ -2342,11 +2424,12 @@ export default function PartnerResourcesPage() {
                   </div>
                 </div>
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={bulk.zeroPad}
-                    onChange={(e) => setBulk((p) => ({ ...p, zeroPad: e.target.checked }))}
-                    className="rounded border-input"
+                    onCheckedChange={(checked) =>
+                      setBulk((p) => ({ ...p, zeroPad: checked === true }))
+                    }
+                    className="data-[state=checked]:border-[#a21c78] data-[state=checked]:bg-[#a21c78]"
                   />
                   <span>Zero-pad numbers (e.g., PC-01 instead of PC-1)</span>
                 </label>
@@ -2557,11 +2640,10 @@ export default function PartnerResourcesPage() {
             ).length
             return (
               <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background p-3 text-xs text-foreground">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={saveConfirmApplyAll}
-                  onChange={(e) => setSaveConfirmApplyAll(e.target.checked)}
-                  className="mt-0.5 rounded border-input"
+                  onCheckedChange={(checked) => setSaveConfirmApplyAll(checked === true)}
+                  className="mt-0.5 data-[state=checked]:border-[#a21c78] data-[state=checked]:bg-[#a21c78]"
                 />
                 <span>
                   Apply to all units in <strong>{roomName}</strong>{" "}

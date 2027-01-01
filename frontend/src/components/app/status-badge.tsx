@@ -20,10 +20,12 @@ type StatusValue =
 
 const labels: Record<StatusValue, string> = {
   confirmed: "Confirmed",
+  checked_in: "Checked In",
   completed: "Completed",
   cancelled_by_customer: "Cancelled by customer",
   cancelled_by_venue: "Cancelled by venue",
   no_show: "No show",
+  expired: "Expired",
   pending: "Pending",
   awaiting_email_verification: "Awaiting Verification",
   paid: "Paid",
@@ -58,10 +60,12 @@ const labels: Record<StatusValue, string> = {
  */
 const classes: Record<StatusValue, string> = {
   confirmed: "border-slot-available-line bg-slot-available-soft text-success",
+  checked_in: "border-[#a21c78]/35 bg-[#a21c78]/12 text-[#a21c78] dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]",
   completed: "border-info/25 bg-info/10 text-info",
   cancelled_by_customer: "border-border bg-muted text-muted-foreground",
   cancelled_by_venue: "border-border bg-muted text-muted-foreground",
   no_show: "border-warning/25 bg-warning/10 text-warning",
+  expired: "border-border bg-muted text-muted-foreground",
   pending: "border-warning/25 bg-warning/10 text-warning",
   awaiting_email_verification: "border-warning/25 bg-warning/10 text-warning",
   paid: "border-slot-available-line bg-slot-available-soft text-success",

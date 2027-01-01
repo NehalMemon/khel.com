@@ -20,7 +20,7 @@ const venueFields =
 const resourceFields =
   "id, venue_id, name, category, hourly_rate, metadata, parent_id, is_active, created_at, updated_at"
 const bookingFields =
-  "id, booking_ref, customer_id, slot_id, resource_id, venue_id, status, payment_status, payment_gateway_ref, total_charged, venue_payout_amount, commission_amount_snapshot, start_time, end_time, created_at, updated_at"
+  "id, booking_ref, booking_source, customer_id, slot_id, resource_id, venue_id, status, payment_status, needs_refund, refund_reason, payment_gateway_ref, total_charged, venue_payout_amount, commission_amount_snapshot, start_time, end_time, created_at, updated_at"
 const profileFields =
   "id, name, email, phone, avatar_url, role, subscription_tier, platform_permissions, created_at, updated_at"
 

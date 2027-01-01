@@ -70,6 +70,7 @@ export function WorkspaceShell({
   searchValue = "",
   onSearchChange,
   onSignOut,
+  flushMain = false,
   children,
 }: {
   workspaceTitle: string
@@ -85,6 +86,7 @@ export function WorkspaceShell({
   searchValue?: string
   onSearchChange?: (value: string) => void
   onSignOut?: () => void
+  flushMain?: boolean
   children: ReactNode
 }) {
   const pathname = usePathname()
@@ -115,10 +117,11 @@ export function WorkspaceShell({
 
   function handleRailLeave() {
     if (hoverCloseTimer.current) clearTimeout(hoverCloseTimer.current)
+    // Safe hover-intent delay so moving diagonally into the secondary sidebar never flickers.
     hoverCloseTimer.current = setTimeout(() => {
       setHovered(false)
       hoverCloseTimer.current = null
-    }, 120)
+    }, 220)
   }
 
   useEffect(() => {
@@ -576,7 +579,7 @@ export function WorkspaceShell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 p-4 sm:p-6">{children}</main>
+        <main className={cn("min-w-0 flex-1", flushMain ? "" : "p-4 sm:p-6")}>{children}</main>
       </div>
     </div>
   )

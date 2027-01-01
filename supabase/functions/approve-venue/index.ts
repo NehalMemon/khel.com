@@ -30,8 +30,39 @@ interface VenueApplicationRecord {
   description: string | null;
   venue_address: string;
   city: string | null;
+  latitude: number | null;
+  longitude: number | null;
   verification_images: string[] | null;
   status: string;
+}
+
+const MAX_SLUG_ATTEMPTS = 5;
+
+function parseValidCoords(
+  lat: number | null,
+  lng: number | null,
+): { lat: number; lng: number } | null {
+  if (
+    typeof lat !== "number" ||
+    typeof lng !== "number" ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return null;
+  }
+  return { lat, lng };
+}
+
+function buildSlugBase(venueName: string): string {
+  const slug = venueName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)+/g, "");
+  return slug || "venue";
 }
 
 function jsonResponse(body: Record<string, unknown>, status: number): Response {
@@ -133,24 +164,28 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Unauthorized caller" }, 401);
     }
 
+    const { data: canReviewApplications, error: permErr } = await supabaseAuth.rpc(
+      "has_platform_permission",
+      { p_permission: "review_applications" },
+    );
+
+    if (permErr) {
+      console.error("[approve-venue] has_platform_permission RPC failed:", permErr.message);
+      return jsonResponse({ error: "Failed to verify permissions" }, 500);
+    }
+
+    if (canReviewApplications !== true) {
+      return jsonResponse({ error: "Forbidden: review_applications permission required" }, 403);
+    }
+
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    const { data: callerProfile, error: profileErr } = await supabaseAdmin
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (profileErr || (callerProfile?.role !== "admin" && callerProfile?.role !== "super_admin")) {
-      return jsonResponse({ error: "Forbidden: admin privileges required" }, 403);
-    }
-
     const { data: appData, error: fetchErr } = await supabaseAdmin
       .from("venue_applications")
       .select(
-        "id, applicant_name, email, phone, cnic, business_whatsapp, venue_name, primary_category, description, venue_address, city, verification_images, status",
+        "id, applicant_name, email, phone, cnic, business_whatsapp, venue_name, primary_category, description, venue_address, city, latitude, longitude, verification_images, status",
       )
       .eq("id", application_id)
       .single();
@@ -162,6 +197,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const app = appData as VenueApplicationRecord;
     if (app.status !== "pending") {
       return jsonResponse({ error: "Application is not pending." }, 409);
+    }
+
+    const coords = parseValidCoords(app.latitude, app.longitude);
+    if (!coords) {
+      return jsonResponse(
+        {
+          error:
+            "Application is missing valid latitude/longitude coordinates. Add valid coordinates before approving.",
+        },
+        422,
+      );
     }
 
     const rawSiteUrl = Deno.env.get("SITE_URL")?.trim() || "http://localhost:3000";
@@ -194,11 +240,30 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: roleUpdateErr.message }, 400);
     }
 
-    const baseSlug = app.venue_name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)+/g, "");
-    const uniqueSlug = `${baseSlug || "venue"}-${Math.floor(Math.random() * 10000)}`;
+    const slugBase = buildSlugBase(app.venue_name);
+    let uniqueSlug: string | null = null;
+    for (let attempt = 0; attempt < MAX_SLUG_ATTEMPTS; attempt += 1) {
+      const candidate = `${slugBase}-${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
+      const { data: existingSlug, error: slugCheckErr } = await supabaseAdmin
+        .from("venues")
+        .select("id")
+        .eq("slug", candidate)
+        .maybeSingle();
+
+      if (slugCheckErr) {
+        console.error("[approve-venue] Slug uniqueness check failed:", slugCheckErr.message);
+        return jsonResponse({ error: "Failed to allocate venue slug." }, 500);
+      }
+
+      if (!existingSlug) {
+        uniqueSlug = candidate;
+        break;
+      }
+    }
+
+    if (!uniqueSlug) {
+      return jsonResponse({ error: "Failed to generate a unique venue slug." }, 500);
+    }
 
     const fullAddress = formatVenueAddress(app.venue_address, app.city);
     const venueAmenities = buildVenueAmenities(app);
@@ -213,7 +278,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
         address: fullAddress,
         status: "draft",
         amenities: venueAmenities,
-        coordinates: "POINT(67.0000 24.8600)",
+        coordinates: `POINT(${coords.lng} ${coords.lat})`,
+        latitude: coords.lat,
+        longitude: coords.lng,
         business_email: app.email,
         business_phone: app.phone,
         business_whatsapp: app.business_whatsapp ?? null,
@@ -252,6 +319,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : "An unexpected error occurred";
-    return jsonResponse({ error: errorMessage }, 400);
+    console.error("[approve-venue] Unexpected error:", errorMessage);
+    return jsonResponse({ error: errorMessage }, 500);
   }
 });

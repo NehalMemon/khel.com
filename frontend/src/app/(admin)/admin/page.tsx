@@ -43,7 +43,13 @@ export default function AdminOverviewPage() {
   }, [allApps, nowMs])
 
   const confirmedBookings = useMemo(
-    () => allBookings.filter((b) => b.status === "confirmed"),
+    () =>
+      allBookings.filter(
+        (b) =>
+          (b.status === "confirmed" || b.status === "checked_in" || b.status === "completed") &&
+          (b.payment_status === "paid" || b.booking_source === "walk_in") &&
+          !b.needs_refund,
+      ),
     [allBookings],
   )
   const totalRevenuePkr = useMemo(

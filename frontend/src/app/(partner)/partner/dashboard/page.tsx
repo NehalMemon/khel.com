@@ -245,16 +245,19 @@ export default function PartnerDashboardOverviewPage() {
         acc.totalOperational += 1
         const session = occupancy.sessions[makeOccupancyKey(venue.id, res.id)]
         if (session && session.status === "occupied") {
-          acc.occupied += 1
           const rem = getRemainingMinutes(session, occupancy.nowMs)
-          if (rem.isOverdue || rem.minutesLeft <= 10) {
+          if (rem.isExpired) continue
+          acc.occupied += 1
+          if (rem.isInGrace || rem.isOverdue) {
+            acc.inGrace += 1
+          } else if (rem.minutesLeft <= 10) {
             acc.endingSoon += 1
           }
         }
       }
       return acc
     },
-    { totalOperational: 0, occupied: 0, endingSoon: 0 },
+    { totalOperational: 0, occupied: 0, endingSoon: 0, inGrace: 0 },
   )
 
   const liveOccupancyBanner = (
@@ -273,47 +276,59 @@ export default function PartnerDashboardOverviewPage() {
             </div>
           </div>
 
-          <div className="h-8 w-px bg-border hidden sm:block" />
-
           {liveOccupancyStats.endingSoon > 0 ? (
-            <Link
-              href="/partner/dashboard/bookings?filter=ending-soon#active-walk-ins"
-              role="button"
-              aria-label={`View ${liveOccupancyStats.endingSoon} ending soon ${liveOccupancyStats.endingSoon === 1 ? "unit" : "units"} (10 min left or overdue)`}
-              className="group -m-1.5 flex cursor-pointer items-center gap-2.5 rounded-xl p-1.5 transition-colors hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40"
-            >
-              <span className="flex size-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 transition-colors group-hover:bg-amber-500/20 dark:text-amber-400">
-                <AlertTriangle className="size-4" />
-              </span>
-              <div>
-                <p className="text-[11px] font-medium text-muted-foreground transition-colors group-hover:text-amber-700 dark:group-hover:text-amber-300">
-                  Ending Soon
-                </p>
-                <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
-                  {liveOccupancyStats.endingSoon}
-                  <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
-                    10 min left or overdue
-                  </span>
-                </p>
-              </div>
-              <ArrowRight className="ml-0.5 size-3.5 text-amber-600/70 transition-transform group-hover:translate-x-0.5 group-hover:text-amber-700 dark:text-amber-400/80 dark:group-hover:text-amber-300" />
-            </Link>
-          ) : (
-            <div className="flex items-center gap-2.5">
-              <span className="flex size-9 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-                <AlertTriangle className="size-4" />
-              </span>
-              <div>
-                <p className="text-[11px] font-medium text-muted-foreground">Ending Soon</p>
-                <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
-                  0
-                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                    All clear
-                  </span>
-                </p>
-              </div>
-            </div>
-          )}
+            <>
+              <div aria-hidden="true" className="hidden h-8 w-px bg-border sm:block" />
+              <Link
+                href="/partner/dashboard/bookings?filter=ending-soon#active-walk-ins"
+                aria-label={`View ${liveOccupancyStats.endingSoon} ending soon ${liveOccupancyStats.endingSoon === 1 ? "unit" : "units"} (10 min left)`}
+                className="group -m-1.5 flex cursor-pointer items-center gap-2.5 rounded-xl p-1.5 transition-colors hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40"
+              >
+                <span className="flex size-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 transition-colors group-hover:bg-amber-500/20 dark:text-amber-400">
+                  <Clock className="size-4" />
+                </span>
+                <div>
+                  <p className="text-[11px] font-medium text-muted-foreground transition-colors group-hover:text-amber-700 dark:group-hover:text-amber-300">
+                    Ending Soon
+                  </p>
+                  <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
+                    {liveOccupancyStats.endingSoon}
+                    <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                      ≤10m left
+                    </span>
+                  </p>
+                </div>
+                <ArrowRight className="ml-0.5 size-3.5 text-amber-600/70 transition-transform group-hover:translate-x-0.5 group-hover:text-amber-700 dark:text-amber-400/80 dark:group-hover:text-amber-300" />
+              </Link>
+            </>
+          ) : null}
+
+          {liveOccupancyStats.inGrace > 0 ? (
+            <>
+              <div aria-hidden="true" className="hidden h-8 w-px bg-border sm:block" />
+              <Link
+                href="/partner/dashboard/bookings?filter=ending-soon#active-walk-ins"
+                aria-label={`View ${liveOccupancyStats.inGrace} grace or overdue ${liveOccupancyStats.inGrace === 1 ? "unit" : "units"}`}
+                className="group -m-1.5 flex cursor-pointer items-center gap-2.5 rounded-xl p-1.5 transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40"
+              >
+                <span className="flex size-9 items-center justify-center rounded-xl bg-destructive/15 text-destructive transition-colors group-hover:bg-destructive/20">
+                  <AlertTriangle className="size-4" />
+                </span>
+                <div>
+                  <p className="text-[11px] font-medium text-muted-foreground transition-colors group-hover:text-destructive">
+                    Grace / Overdue
+                  </p>
+                  <p className="text-lg font-bold leading-tight tabular-nums text-foreground">
+                    {liveOccupancyStats.inGrace}
+                    <span className="ml-1.5 text-xs font-medium text-destructive">
+                      10m grace
+                    </span>
+                  </p>
+                </div>
+                <ArrowRight className="ml-0.5 size-3.5 text-destructive/70 transition-transform group-hover:translate-x-0.5 group-hover:text-destructive" />
+              </Link>
+            </>
+          ) : null}
         </div>
 
         <Button

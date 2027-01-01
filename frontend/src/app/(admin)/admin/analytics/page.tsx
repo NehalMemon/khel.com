@@ -29,7 +29,12 @@ export default function AdminAnalyticsPage() {
   const totalRevenue = useMemo(
     () =>
       bookings
-        .filter((b) => b.status === "confirmed")
+        .filter(
+          (b) =>
+            (b.status === "confirmed" || b.status === "checked_in" || b.status === "completed") &&
+            (b.payment_status === "paid" || b.booking_source === "walk_in") &&
+            !b.needs_refund,
+        )
         .reduce((sum, b) => sum + Number(b.total_charged || 0), 0),
     [bookings],
   )

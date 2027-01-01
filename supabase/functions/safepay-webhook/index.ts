@@ -158,7 +158,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: "Missing event type in payload" }, 400);
     }
 
-    if (eventType !== "payment.succeeded") {
+    if (eventType !== "payment.succeeded" && eventType !== "payment.failed") {
       return jsonResponse({ message: `Ignored event type: ${eventType}` }, 200);
     }
 
@@ -173,20 +173,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (!gatewayRef) {
       return jsonResponse({ error: "Missing tracker in payload" }, 400);
     }
-
-    // Safepay sends amounts in the lowest denomination (paisa): Rs 900.00 -> 90000.
-    // Convert to PKR rupees before storing in our database.
-    const amountPaisa = typeof rawAmount === "string" ? Number(rawAmount.trim()) : Number(rawAmount);
-    if (
-      rawAmount === undefined ||
-      !Number.isFinite(amountPaisa) ||
-      !Number.isInteger(amountPaisa) ||
-      amountPaisa <= 0 ||
-      amountPaisa > 10_000_000_000
-    ) {
-      return jsonResponse({ error: "Missing or invalid payment amount in paisa" }, 400);
-    }
-    const amountPaidPkr = Math.round(amountPaisa) / 100;
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -216,6 +202,54 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     const bookingId = bookingRow.id as string;
+
+    if (eventType === "payment.failed") {
+      if (bookingRow.payment_status === "paid") {
+        return jsonResponse(
+          {
+            message: "Booking already paid; ignoring payment.failed",
+            booking_id: bookingId,
+          },
+          200,
+        );
+      }
+
+      const { error: failErr } = await supabaseAdmin
+        .from("bookings")
+        .update({
+          payment_status: "failed",
+          status: "expired",
+        })
+        .eq("id", bookingId)
+        .neq("payment_status", "paid");
+
+      if (failErr) {
+        console.error("Failed to mark booking payment failed:", failErr.message);
+        return jsonResponse({ error: "Failed to update failed booking" }, 500);
+      }
+
+      return jsonResponse(
+        {
+          message: "Booking marked failed and expired; slot released",
+          booking_id: bookingId,
+        },
+        200,
+      );
+    }
+
+    // Safepay sends amounts in the lowest denomination (paisa): Rs 900.00 -> 90000.
+    // Convert to PKR rupees before storing in our database.
+    const amountPaisa = typeof rawAmount === "string" ? Number(rawAmount.trim()) : Number(rawAmount);
+    if (
+      rawAmount === undefined ||
+      !Number.isFinite(amountPaisa) ||
+      !Number.isInteger(amountPaisa) ||
+      amountPaisa <= 0 ||
+      amountPaisa > 10_000_000_000
+    ) {
+      return jsonResponse({ error: "Missing or invalid payment amount in paisa" }, 400);
+    }
+    const amountPaidPkr = Math.round(amountPaisa) / 100;
 
     if (bookingRow.payment_status === "paid") {
       return jsonResponse(
@@ -259,11 +293,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: rpcError.message }, 500);
     }
 
+    const { data: settled } = await supabaseAdmin
+      .from("bookings")
+      .select("status, needs_refund, refund_reason")
+      .eq("id", bookingId)
+      .maybeSingle();
+
+    if (settled?.needs_refund) {
+      return jsonResponse(
+        {
+          message: "Late payment recorded for refund; slot was not double-booked",
+          booking_id: bookingId,
+          booking_ref: bookingRef,
+          status: settled.status,
+          refund_required: true,
+          refund_reason: settled.refund_reason,
+        },
+        200,
+      );
+    }
+
     return jsonResponse(
       {
         message: "Booking settled atomically via confirm_booking_with_payment",
         booking_id: bookingId,
         booking_ref: bookingRef,
+        refund_required: false,
       },
       200,
     );

@@ -15,6 +15,26 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      promote_due_scheduled_posts: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      regenerate_venue_checkin_qr: {
+        Args: { p_venue_id: string }
+        Returns: string
+      }
+      get_my_checkin_candidates_for_qr: {
+        Args: { p_qr_token: string }
+        Returns: Json
+      }
+      self_check_in_booking: {
+        Args: { p_booking_id: string; p_qr_token: string }
+        Returns: Json
+      }
+      process_booking_lifecycle_sweeps: {
+        Args: { p_venue_id?: string | null }
+        Returns: Json
+      }
       graphql: {
         Args: {
           extensions?: Json
@@ -61,14 +81,21 @@ export type Database = {
       bookings: {
         Row: {
           booking_ref: string
+          booking_source: string
+          check_in_code: string | null
+          check_in_method: string | null
+          checked_in_at: string | null
+          checked_in_by: string | null
           commission_amount_snapshot: number
           created_at: string
           customer_id: string
           end_time: string | null
           id: string
           manual_discount_amount: number
+          needs_refund: boolean
           payment_gateway_ref: string | null
           payment_status: Database["public"]["Enums"]["payment_status"]
+          refund_reason: string | null
           resource_id: string
           slot_id: string | null
           start_time: string | null
@@ -80,14 +107,21 @@ export type Database = {
         }
         Insert: {
           booking_ref: string
+          booking_source?: string
+          check_in_code?: string | null
+          check_in_method?: string | null
+          checked_in_at?: string | null
+          checked_in_by?: string | null
           commission_amount_snapshot?: number
           created_at?: string
           customer_id: string
           end_time?: string | null
           id?: string
           manual_discount_amount?: number
+          needs_refund?: boolean
           payment_gateway_ref?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
+          refund_reason?: string | null
           resource_id: string
           slot_id?: string | null
           start_time?: string | null
@@ -99,14 +133,21 @@ export type Database = {
         }
         Update: {
           booking_ref?: string
+          booking_source?: string
+          check_in_code?: string | null
+          check_in_method?: string | null
+          checked_in_at?: string | null
+          checked_in_by?: string | null
           commission_amount_snapshot?: number
           created_at?: string
           customer_id?: string
           end_time?: string | null
           id?: string
           manual_discount_amount?: number
+          needs_refund?: boolean
           payment_gateway_ref?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
+          refund_reason?: string | null
           resource_id?: string
           slot_id?: string | null
           start_time?: string | null
@@ -352,6 +393,65 @@ export type Database = {
           target_type?: string
         }
         Relationships: []
+      }
+      partner_payouts: {
+        Row: {
+          created_at: string
+          currency: string
+          gross_amount: number
+          id: string
+          net_amount: number
+          owner_id: string
+          paid_at: string | null
+          payout_method: string | null
+          period_end: string
+          period_start: string
+          platform_fee: number
+          reference_code: string | null
+          status: string
+          venue_id: string
+        }
+        Insert: {
+          created_at?: string
+          currency?: string
+          gross_amount?: number
+          id?: string
+          net_amount?: number
+          owner_id: string
+          paid_at?: string | null
+          payout_method?: string | null
+          period_end: string
+          period_start: string
+          platform_fee?: number
+          reference_code?: string | null
+          status?: string
+          venue_id: string
+        }
+        Update: {
+          created_at?: string
+          currency?: string
+          gross_amount?: number
+          id?: string
+          net_amount?: number
+          owner_id?: string
+          paid_at?: string | null
+          payout_method?: string | null
+          period_end?: string
+          period_start?: string
+          platform_fee?: number
+          reference_code?: string | null
+          status?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "partner_payouts_venue_id_fkey"
+            columns: ["venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       profiles: {
         Row: {
@@ -908,8 +1008,11 @@ export type Database = {
           id: string
           image_public_id: string | null
           image_url: string | null
+          published_at: string | null
           registration_fields: Json
           registration_title: string | null
+          scheduled_for: string | null
+          status: string
           updated_at: string
           venue_id: string
         }
@@ -921,8 +1024,11 @@ export type Database = {
           id?: string
           image_public_id?: string | null
           image_url?: string | null
+          published_at?: string | null
           registration_fields?: Json
           registration_title?: string | null
+          scheduled_for?: string | null
+          status?: string
           updated_at?: string
           venue_id: string
         }
@@ -934,8 +1040,11 @@ export type Database = {
           id?: string
           image_public_id?: string | null
           image_url?: string | null
+          published_at?: string | null
           registration_fields?: Json
           registration_title?: string | null
+          scheduled_for?: string | null
+          status?: string
           updated_at?: string
           venue_id?: string
         }
@@ -945,6 +1054,76 @@ export type Database = {
             columns: ["venue_id"]
             isOneToOne: false
             referencedRelation: "venues"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      venue_review_replies: {
+        Row: {
+          author_id: string
+          body: string
+          created_at: string
+          id: string
+          review_id: string
+          updated_at: string
+        }
+        Insert: {
+          author_id: string
+          body: string
+          created_at?: string
+          id?: string
+          review_id: string
+          updated_at?: string
+        }
+        Update: {
+          author_id?: string
+          body?: string
+          created_at?: string
+          id?: string
+          review_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_review_replies_review_id_fkey"
+            columns: ["review_id"]
+            isOneToOne: true
+            referencedRelation: "venue_reviews"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      venue_review_reports: {
+        Row: {
+          created_at: string
+          id: string
+          reason: string
+          reporter_id: string
+          review_id: string
+          status: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          reason: string
+          reporter_id: string
+          review_id: string
+          status?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          reason?: string
+          reporter_id?: string
+          review_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_review_reports_review_id_fkey"
+            columns: ["review_id"]
+            isOneToOne: false
+            referencedRelation: "venue_reviews"
             referencedColumns: ["id"]
           },
         ]
@@ -1077,6 +1256,7 @@ export type Database = {
           business_email: string | null
           business_phone: string | null
           business_whatsapp: string | null
+          checkin_qr_token: string
           coordinates: unknown
           created_at: string
           description: string | null
@@ -1104,6 +1284,7 @@ export type Database = {
           business_email?: string | null
           business_phone?: string | null
           business_whatsapp?: string | null
+          checkin_qr_token?: string
           coordinates: unknown
           created_at?: string
           description?: string | null
@@ -1131,6 +1312,7 @@ export type Database = {
           business_email?: string | null
           business_phone?: string | null
           business_whatsapp?: string | null
+          checkin_qr_token?: string
           coordinates?: unknown
           created_at?: string
           description?: string | null
@@ -1162,6 +1344,26 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      promote_due_scheduled_posts: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      regenerate_venue_checkin_qr: {
+        Args: { p_venue_id: string }
+        Returns: string
+      }
+      get_my_checkin_candidates_for_qr: {
+        Args: { p_qr_token: string }
+        Returns: Json
+      }
+      self_check_in_booking: {
+        Args: { p_booking_id: string; p_qr_token: string }
+        Returns: Json
+      }
+      process_booking_lifecycle_sweeps: {
+        Args: { p_venue_id?: string | null }
+        Returns: Json
+      }
       approve_venue_application: {
         Args: { p_application_id: string; p_notes?: string }
         Returns: string
@@ -1251,10 +1453,12 @@ export type Database = {
       booking_status:
         | "pending"
         | "confirmed"
+        | "checked_in"
         | "completed"
         | "cancelled_by_customer"
         | "cancelled_by_venue"
         | "no_show"
+        | "expired"
       media_status: "pending" | "approved" | "rejected"
       notification_type:
         | "booking_confirmed"
@@ -1413,10 +1617,12 @@ export const Constants = {
       booking_status: [
         "pending",
         "confirmed",
+        "checked_in",
         "completed",
         "cancelled_by_customer",
         "cancelled_by_venue",
         "no_show",
+        "expired",
       ],
       media_status: ["pending", "approved", "rejected"],
       notification_type: [

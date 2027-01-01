@@ -4,7 +4,6 @@ import { useMemo, useState, type FormEvent } from "react"
 import {
   AlertTriangle,
   Boxes,
-  Building2,
   CheckCircle2,
   DoorOpen,
   Layers,
@@ -18,6 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -27,6 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { ErrorAlert } from "@/components/app/error-alert"
 import { EmptyState } from "@/components/app/loading-state"
 import { Notice } from "@/components/app/notice"
 import { VenueExtrasManager } from "@/components/partner/venue-extras-manager"
@@ -37,8 +38,9 @@ import {
   useUpdateResourceMutation,
 } from "@/hooks/use-partner-data"
 import type { Json, ResourceRow } from "@/lib/database.types"
+import { normalizeError, type AppError } from "@/lib/errors"
 import type { VenueWithResources } from "@/lib/queries/partner"
-import { cn, formatCurrency, getErrorMessage } from "@/lib/utils"
+import { cn, formatCurrency } from "@/lib/utils"
 
 const PRESET_CATEGORIES = [
   "PC",
@@ -153,7 +155,7 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
   const [nowMs] = useState(() => Date.now())
   const [venueId, setVenueId] = useState(venues[0]?.id ?? "")
   const [editor, setEditor] = useState<EditorState | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const createMutation = useCreateResourceMutation()
@@ -263,21 +265,49 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
     const isZone = editor.mode === "zone"
     const rate = isZone ? 0 : Number(editor.rate)
     if (!editor.name.trim()) {
-      setError("Enter a name.")
+      setError(
+        normalizeError("Enter a name.", {
+          source: "ui",
+          operation: "validate_resource",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
     if (!isZone && (!editor.category.trim() || !Number.isFinite(rate) || rate <= 0)) {
-      setError("Enter a category and a positive hourly rate in PKR.")
+      setError(
+        normalizeError("Enter a category and a positive hourly rate in PKR.", {
+          source: "ui",
+          operation: "validate_resource",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
 
     const discountValue = Number(editor.bundleDiscountValue || 0)
     if (isZone && (!Number.isFinite(discountValue) || discountValue < 0)) {
-      setError("Bundle discount must be 0 or greater.")
+      setError(
+        normalizeError("Bundle discount must be 0 or greater.", {
+          source: "ui",
+          operation: "validate_resource",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
     if (isZone && editor.bundleDiscountType === "percentage" && discountValue >= 100) {
-      setError("Percentage bundle discount must be less than 100%.")
+      setError(
+        normalizeError("Percentage bundle discount must be less than 100%.", {
+          source: "ui",
+          operation: "validate_resource",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
       return
     }
 
@@ -318,7 +348,7 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
       }
       setEditor(null)
     } catch (err) {
-      setError(getErrorMessage(err))
+      setError(normalizeError(err, { source: "supabase_db", operation: "save_resource" }))
     }
   }
 
@@ -338,7 +368,9 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
           : `${unit.name} restored to operational.`,
       )
     } catch (err) {
-      setError(getErrorMessage(err))
+      setError(
+        normalizeError(err, { source: "supabase_db", operation: "toggle_resource_maintenance" }),
+      )
     }
   }
 
@@ -358,7 +390,7 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
       })
       setNotice(`Updated ${zone.name} settings.`)
     } catch (err) {
-      setError(getErrorMessage(err))
+      setError(normalizeError(err, { source: "supabase_db", operation: "update_zone_settings" }))
     }
   }
 
@@ -370,7 +402,7 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
       setNotice(`Removed "${resource.name}".`)
       if (editor?.resourceId === resource.id) setEditor(null)
     } catch (err) {
-      setError(getErrorMessage(err))
+      setError(normalizeError(err, { source: "supabase_db", operation: "delete_resource" }))
     }
   }
 
@@ -426,8 +458,24 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
         </div>
       </div>
 
-      {error ? <Notice tone="error" title="Action failed">{error}</Notice> : null}
-      {notice ? <Notice tone="success" title="Saved">{notice}</Notice> : null}
+      {error ? (
+        <ErrorAlert
+          error={error}
+          operation={error.operation}
+          title="Action failed"
+          onDismiss={() => setError(null)}
+        />
+      ) : null}
+      {notice ? (
+        <Notice
+          tone="success"
+          title="Saved"
+          autoDismissMs={5000}
+          onDismiss={() => setNotice(null)}
+        >
+          {notice}
+        </Notice>
+      ) : null}
 
       {maintenanceBookingAlerts.length > 0 ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-amber-200">
@@ -656,17 +704,15 @@ export function ResourceDesigner({ venues }: { venues: VenueWithResources[] }) {
 
                     <div className="flex items-center sm:col-span-2 lg:col-span-3">
                       <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={editor.autoFallbackOnMaintenance}
-                          onChange={(e) =>
+                          onCheckedChange={(checked) =>
                             setEditor((p) =>
                               p
-                                ? { ...p, autoFallbackOnMaintenance: e.target.checked }
+                                ? { ...p, autoFallbackOnMaintenance: checked === true }
                                 : p,
                             )
                           }
-                          className="accent-primary"
                         />
                         Auto-switch Bundle Only to Hybrid if a child unit goes under maintenance
                       </label>

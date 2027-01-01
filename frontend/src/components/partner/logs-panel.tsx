@@ -29,15 +29,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { ErrorAlert } from "@/components/app/error-alert"
+import { Notice } from "@/components/app/notice"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { useVenueAuditLogs } from "@/hooks/use-partner-data"
+import { normalizeError } from "@/lib/errors"
+import { isLocalBranchId } from "@/lib/partner-branches"
 import type { VenueAuditLogEntry } from "@/lib/queries/partner"
 
 type ActionCategory = "all" | "bookings" | "resources" | "team"
 
 export default function PartnerLogsPage() {
-  const { activeVenue, can } = useVenuePermissions()
-  const logsQuery = useVenueAuditLogs(activeVenue?.id ?? null)
+  const { activeVenue, isCombinedView, can } = useVenuePermissions()
+  const isLocal = isLocalBranchId(activeVenue?.id)
+  const queryVenueId = !isCombinedView && !isLocal ? (activeVenue?.id ?? null) : null
+  const logsQuery = useVenueAuditLogs(queryVenueId)
 
   const [category, setCategory] = useState<ActionCategory>("all")
   const [actorQuery, setActorQuery] = useState("")
@@ -75,10 +81,36 @@ export default function PartnerLogsPage() {
     )
   }
 
+  if (isCombinedView) {
+    return (
+      <Notice tone="info" title="Select a specific branch" autoDismissMs={false}>
+        Audit logs are recorded per branch. Choose a single branch to inspect its activity trail.
+      </Notice>
+    )
+  }
+
   if (!activeVenue) return null
+
+  if (isLocal) {
+    return (
+      <Notice tone="info" title="No remote audit trail yet" autoDismissMs={false}>
+        This draft branch is stored locally. Once synced to Supabase, immutable audit events will
+        appear here.
+      </Notice>
+    )
+  }
 
   return (
     <div className="space-y-6">
+      {logsQuery.isError ? (
+        <ErrorAlert
+          error={normalizeError(logsQuery.error, {
+            source: "supabase_db",
+            operation: "fetch_venue_audit_logs",
+          })}
+          operation="fetch_venue_audit_logs"
+        />
+      ) : null}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">

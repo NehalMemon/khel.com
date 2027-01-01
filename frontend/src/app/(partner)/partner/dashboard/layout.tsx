@@ -1,16 +1,11 @@
 "use client"
 
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { useEffect, type ReactNode } from "react"
 import {
   Building2,
-  CalendarCheck2,
-  LayoutDashboard,
-  Settings,
   ShieldAlert,
-  UserCircle2,
-  Users,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -18,7 +13,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/components/auth/auth-provider"
 import { ErrorAlert } from "@/components/app/error-alert"
-import { WorkspaceShell, type WorkspaceNavGroup } from "@/components/layout/workspace-shell"
+import { WorkspaceShell } from "@/components/layout/workspace-shell"
+import { buildPartnerPrimaryNavGroups } from "@/lib/partner-nav-config"
 import { NewLocationModalProvider } from "@/components/partner/new-location-modal"
 import { VenueMapPicker } from "@/components/partner/venue-map-picker"
 import {
@@ -30,6 +26,7 @@ import { getBrandInitials } from "@/lib/partner-branches"
 
 function DashboardShell({ children }: { children: ReactNode }) {
   const router = useRouter()
+  const pathname = usePathname()
   const { user, profile, isAuthenticated, isLoading: authLoading, signOut } = useAuth()
   const {
     venues,
@@ -164,33 +161,11 @@ function DashboardShell({ children }: { children: ReactNode }) {
     )
   }
 
-  const navGroups: WorkspaceNavGroup[] = [
-    {
-      items: [
-        { href: "/partner/dashboard", label: "Overview", icon: LayoutDashboard },
-        ...(can("manage_bookings")
-          ? [{ href: "/partner/dashboard/bookings", label: "Bookings", icon: CalendarCheck2 }]
-          : []),
-        ...(can("edit_venue_profile") ||
-        can("manage_zones") ||
-        can("toggle_maintenance") ||
-        can("apply_manual_discount")
-          ? [
-              {
-                href: "/partner/dashboard/venues",
-                label: isMultiBranch ? "Venues & Branches" : "Venue",
-                icon: Building2,
-              },
-            ]
-          : []),
-        ...(can("manage_team")
-          ? [{ href: "/partner/dashboard/team", label: "Team & Access", icon: Users }]
-          : []),
-        { href: "/partner/dashboard/settings", label: "Settings", icon: Settings },
-        { href: "/partner/dashboard/profile", label: "Profile", icon: UserCircle2 },
-      ],
-    },
-  ].filter((group) => group.items.length > 0)
+  const navGroups = buildPartnerPrimaryNavGroups({ can, isMultiBranch })
+  const isFlushDualSidebarRoute =
+    pathname.startsWith("/partner/dashboard/finance") ||
+    pathname.startsWith("/partner/dashboard/venues/") ||
+    (pathname === "/partner/dashboard/venues" && venues.length === 1)
 
   const resolvedAvatar = brandProfile.brandAvatarUrl || profile?.avatar_url || null
   const resolvedInitials = getBrandInitials(
@@ -208,10 +183,11 @@ function DashboardShell({ children }: { children: ReactNode }) {
       avatarInitials={resolvedInitials}
       roleLabel={roleName}
       navGroups={navGroups}
+      flushMain={isFlushDualSidebarRoute}
       onSignOut={() => void signOut()}
     >
       {accessError ? (
-        <div className="mb-4">
+        <div className={isFlushDualSidebarRoute ? "px-4 pt-4 sm:px-6" : "mb-4"}>
           <ErrorAlert
             error={accessError}
             title="Branch access restricted"

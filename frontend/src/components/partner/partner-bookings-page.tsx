@@ -6,18 +6,24 @@ import {
   AlertTriangle,
   CalendarCheck2,
   Check,
+  CheckCircle2,
   ChevronDown,
-  CircleDollarSign,
   Clock,
+  KeyRound,
+  LoaderCircle,
   Play,
   Plus,
+  QrCode,
   RotateCcw,
   Search,
+  ShieldAlert,
+  UserCheck,
   UserX,
+  XCircle,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -29,22 +35,22 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { ErrorAlert } from "@/components/app/error-alert"
+import { ExportMenu } from "@/components/app/export-menu"
 import { EmptyState, LoadingState } from "@/components/app/loading-state"
 import { Notice } from "@/components/app/notice"
+import { formatExportTimestamp, type ExportColumn } from "@/lib/export-data"
 import { StatusBadge } from "@/components/app/status-badge"
 import { useAuth } from "@/components/auth/auth-provider"
 import { BranchSelector } from "@/components/partner/branch-selector"
+import { VenueQrModal } from "@/components/partner/venue-qr-modal"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
+import { processBookingLifecycleSweeps } from "@/lib/queries/tickets"
 import {
+  useCancelPartnerBookingMutation,
+  useCheckInBookingMutation,
+  useExtendBookingMutation,
+  useMarkPartnerBookingCompletedMutation,
   useMarkPartnerBookingNoShowMutation,
   usePartnerBookings,
 } from "@/hooks/use-partner-data"
@@ -63,6 +69,33 @@ import {
 } from "@/lib/partner-occupancy"
 import type { ResourceRow } from "@/lib/database.types"
 import { cn, formatCurrency, formatDateTime } from "@/lib/utils"
+import type { PartnerBookingRow } from "@/lib/queries/partner"
+
+type BookingTypeFilter = "all" | "online" | "walk_in"
+type BookingStatusFilter =
+  | "all"
+  | "confirmed"
+  | "checked_in"
+  | "completed"
+  | "no_show"
+  | "cancelled"
+  | "expired"
+
+const TYPE_FILTER_OPTIONS: ReadonlyArray<{ id: BookingTypeFilter; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "online", label: "Online" },
+  { id: "walk_in", label: "Walk-In" },
+]
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{ id: BookingStatusFilter; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "confirmed", label: "Confirmed" },
+  { id: "checked_in", label: "Checked-In" },
+  { id: "completed", label: "Completed" },
+  { id: "no_show", label: "No-Show" },
+  { id: "cancelled", label: "Cancelled" },
+  { id: "expired", label: "Expired" },
+]
 
 const WALK_IN_DURATIONS: readonly WalkInDuration[] = [30, 60, 90, 120]
 const STANDALONE_ROOM_KEY = "__standalone__"
@@ -177,7 +210,7 @@ function ModalDropdown({
 }
 
 export function PartnerBookingsPage() {
-  const { profile } = useAuth()
+  const { profile, user } = useAuth()
   const {
     venues,
     activeVenue,
@@ -185,9 +218,18 @@ export function PartnerBookingsPage() {
     isMultiBranch,
     isLocalBranch,
     isLoading: venuesLoading,
+    can,
   } = useVenuePermissions()
-  const bookingsQuery = usePartnerBookings(profile?.id ?? null)
+  const canViewBookings = can("bookings.view") || can("manage_bookings")
+  const canOperateBookings = can("bookings.operate") || can("manage_bookings")
+  const canCancelBookings = can("bookings.refund_cancel") || can("manage_bookings")
+  const bookingVenueIds = useMemo(() => venues.map((v) => v.id), [venues])
+  const bookingsQuery = usePartnerBookings(profile?.id ?? null, bookingVenueIds)
+  const checkInMutation = useCheckInBookingMutation()
+  const extendMutation = useExtendBookingMutation()
+  const completedMutation = useMarkPartnerBookingCompletedMutation()
   const noShowMutation = useMarkPartnerBookingNoShowMutation()
+  const cancelMutation = useCancelPartnerBookingMutation()
   const occupancy = useOccupancyStore()
 
   const router = useRouter()
@@ -196,9 +238,48 @@ export function PartnerBookingsPage() {
   const endingSoonOnly = searchParams.get("filter") === "ending-soon"
 
   const [search, setSearch] = useState("")
+  const [typeFilter, setTypeFilter] = useState<BookingTypeFilter>("all")
+  const [statusFilter, setStatusFilter] = useState<BookingStatusFilter>("all")
+  const [quickCode, setQuickCode] = useState("")
+  const [quickCodeError, setQuickCodeError] = useState<AppError | null>(null)
+  const [checkInTarget, setCheckInTarget] = useState<PartnerBookingRow | null>(null)
+  const [checkInMethod, setCheckInMethod] = useState<"staff_code" | "staff_manual">("staff_manual")
+  const [checkInError, setCheckInError] = useState<AppError | null>(null)
+  const [qrModalOpen, setQrModalOpen] = useState(false)
+  const [cancelTarget, setCancelTarget] = useState<PartnerBookingRow | null>(null)
+  const [cancelError, setCancelError] = useState<AppError | null>(null)
   const [actionError, setActionError] = useState<AppError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [warningNotice, setWarningNotice] = useState<string | null>(null)
+  const [pendingBookingId, setPendingBookingId] = useState<string | null>(null)
+  const [showAwaitingPayment, setShowAwaitingPayment] = useState(false)
+
+  useEffect(() => {
+    if (!canViewBookings || !activeVenue || isLocalBranch(activeVenue.id)) return
+    const targetVenueId = isCombinedView ? null : activeVenue.id
+    let cancelled = false
+    const runSweep = async () => {
+      const result = await processBookingLifecycleSweeps(targetVenueId)
+      if (cancelled) return
+      if (result.auto_no_show > 0 || result.auto_completed > 0 || result.auto_expired > 0) {
+        void bookingsQuery.refetch()
+        const parts: string[] = []
+        if (result.auto_expired > 0) parts.push(`${result.auto_expired} expired`)
+        if (result.auto_no_show > 0) parts.push(`${result.auto_no_show} auto no-show`)
+        if (result.auto_completed > 0) parts.push(`${result.auto_completed} auto completed`)
+        setNotice(`Lifecycle sweep updated: ${parts.join(", ")}.`)
+      }
+    }
+    void runSweep()
+    const intervalId = window.setInterval(() => {
+      void runSweep()
+    }, 60_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(intervalId)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canViewBookings, activeVenue?.id, isCombinedView])
 
   const { lastAutoRelease, clearLastAutoRelease } = occupancy
 
@@ -500,6 +581,7 @@ export function PartnerBookingsPage() {
     }
 
     const label = modalGuestNote.trim() || "Walk-in"
+    setActionError(null)
 
     if (modalUnitId === ENTIRE_ROOM_VALUE) {
       if (modalAvailableUnits.length === 0) {
@@ -513,31 +595,49 @@ export function PartnerBookingsPage() {
         )
         return
       }
-      const created = occupancy.startWalkInBatch(
-        modalBranch.id,
-        modalAvailableUnits.map((u) => u.id),
-        modalDuration,
-        label,
-      )
-      const first = created[0]
-      if (!first) return
-      const roomLabel =
-        modalRoomId === STANDALONE_ROOM_KEY
-          ? "Standalone Units"
-          : (modalRooms.find((r) => r.id === modalRoomId)?.name ?? "Room")
-      const count = created.length
-      setWalkInOpen(false)
-      setNotice(
-        `${roomLabel} (${count} ${count === 1 ? "unit" : "units"}) occupied until ${formatEndsAtLabel(first.endsAt)}.`,
-      )
+      try {
+        const created = occupancy.startWalkInBatch(
+          modalBranch.id,
+          modalAvailableUnits.map((u) => u.id),
+          modalDuration,
+          label,
+        )
+        const first = created[0]
+        if (!first) return
+        const roomLabel =
+          modalRoomId === STANDALONE_ROOM_KEY
+            ? "Standalone Units"
+            : (modalRooms.find((r) => r.id === modalRoomId)?.name ?? "Room")
+        const count = created.length
+        setWalkInOpen(false)
+        setNotice(
+          `${roomLabel} (${count} ${count === 1 ? "unit" : "units"}) occupied until ${formatEndsAtLabel(first.endsAt)}.`,
+        )
+      } catch (err) {
+        const normalized = normalizeError(err, {
+          source: "ui",
+          operation: "start_walk_in_batch",
+        })
+        setActionError(normalized)
+        setModalError(normalized)
+      }
       return
     }
 
     const unit = (modalBranch.resources ?? []).find((r) => r.id === modalUnitId)
     if (!unit) return
-    const session = occupancy.startWalkIn(modalBranch.id, unit.id, modalDuration, label)
-    setWalkInOpen(false)
-    setNotice(`${unit.name} occupied until ${formatEndsAtLabel(session.endsAt)}.`)
+    try {
+      const session = occupancy.startWalkIn(modalBranch.id, unit.id, modalDuration, label)
+      setWalkInOpen(false)
+      setNotice(`${unit.name} occupied until ${formatEndsAtLabel(session.endsAt)}.`)
+    } catch (err) {
+      const normalized = normalizeError(err, {
+        source: "ui",
+        operation: "start_walk_in",
+      })
+      setActionError(normalized)
+      setModalError(normalized)
+    }
   }
 
   const allBookings = (bookingsQuery.data ?? []).filter((booking) =>
@@ -550,39 +650,316 @@ export function PartnerBookingsPage() {
         : allBookings.filter((booking) => booking.venue_id === activeVenue.id)
       : allBookings
   const searchValue = search.trim().toLowerCase()
-  const filteredBookings = searchValue
-    ? bookings.filter((booking) => {
-        const venueName = venueNames.get(booking.venue_id)?.toLowerCase() ?? ""
-        return (
-          booking.booking_ref.toLowerCase().includes(searchValue) ||
-          venueName.includes(searchValue)
-        )
-      })
-    : bookings
+  const isUnpaidOnlineBooking = (booking: PartnerBookingRow) =>
+    booking.booking_source !== "walk_in" && booking.payment_status !== "paid"
+  const awaitingPaymentBookings = bookings.filter(
+    (booking) =>
+      isUnpaidOnlineBooking(booking) &&
+      (typeFilter === "all" || typeFilter === "online") &&
+      (booking.status === "pending" || booking.status === "expired"),
+  )
+  const filteredBookings = bookings.filter((booking) => {
+    if (isUnpaidOnlineBooking(booking)) return false
+    const isWalkInSource = booking.booking_source === "walk_in"
+    if (typeFilter === "online" && isWalkInSource) return false
+    if (typeFilter === "walk_in" && !isWalkInSource) return false
+    if (statusFilter === "confirmed" && booking.status !== "confirmed") return false
+    if (statusFilter === "checked_in" && booking.status !== "checked_in" && !booking.checked_in_at)
+      return false
+    if (statusFilter === "completed" && booking.status !== "completed") return false
+    if (statusFilter === "no_show" && booking.status !== "no_show") return false
+    if (statusFilter === "expired" && booking.status !== "expired") return false
+    if (
+      statusFilter === "cancelled" &&
+      booking.status !== "cancelled_by_venue" &&
+      booking.status !== "cancelled_by_customer"
+    )
+      return false
+    if (searchValue) {
+      const venueName = venueNames.get(booking.venue_id)?.toLowerCase() ?? ""
+      const code = (booking.check_in_code ?? "").toLowerCase()
+      const customerName = (booking.customer_name ?? "").toLowerCase()
+      const customerPhone = (booking.customer_phone ?? "").toLowerCase()
+      if (
+        !booking.booking_ref.toLowerCase().includes(searchValue) &&
+        !venueName.includes(searchValue) &&
+        !code.includes(searchValue) &&
+        !customerName.includes(searchValue) &&
+        !customerPhone.includes(searchValue)
+      ) {
+        return false
+      }
+    }
+    return true
+  })
 
-  const paidPayout = bookings
-    .filter((booking) => booking.payment_status === "paid")
-    .reduce((total, booking) => total + Number(booking.venue_payout_amount), 0)
-  const pendingActions = bookings.filter((booking) => booking.status === "confirmed").length
+  const filteredWalkIns = displayedWalkIns.filter((item) => {
+    if (typeFilter === "online") return false
+    if (statusFilter !== "all" && statusFilter !== "checked_in") return false
+    if (searchValue) {
+      const hay = `${item.roomName} ${item.unitName} ${item.playerLabel} ${item.branchName}`.toLowerCase()
+      if (!hay.includes(searchValue)) return false
+    }
+    return true
+  })
 
-  async function markNoShow(bookingId: string, bookingRef: string) {
-    setActionError(null)
-    setNotice(null)
-    try {
-      await noShowMutation.mutateAsync(bookingId)
-      setNotice(`Marked booking ${bookingRef} as no-show.`)
-    } catch (error) {
-      setActionError(
-        normalizeError(error, {
-          source: "supabase_db",
-          operation: "mark_booking_no_show",
+  const nowMs = occupancy.nowMs
+  const checkedInBookingsCount = bookings.filter(
+    (b) => b.status === "checked_in" || (b.checked_in_at !== null && b.status === "confirmed"),
+  ).length
+  const checkedInNowCount = checkedInBookingsCount + activeWalkIns.length
+  const arrivingSoonCount = bookings.filter((b) => {
+    if (isUnpaidOnlineBooking(b) || b.needs_refund) return false
+    if (b.status !== "confirmed") return false
+    if (b.checked_in_at) return false
+    const startMs = b.start_time ? Date.parse(b.start_time) : NaN
+    if (!Number.isFinite(startMs)) return false
+    return startMs >= nowMs && startMs <= nowMs + 60 * 60_000
+  }).length
+  const startOfTodayMs = new Date(
+    new Date(nowMs).getFullYear(),
+    new Date(nowMs).getMonth(),
+    new Date(nowMs).getDate(),
+  ).getTime()
+  const autoNoShowTodayCount = bookings.filter((b) => {
+    if (b.status !== "no_show") return false
+    const ts = Date.parse(b.updated_at || b.start_time || b.created_at)
+    return Number.isFinite(ts) && ts >= startOfTodayMs
+  }).length
+
+  function handleQuickCodeLookup() {
+    setQuickCodeError(null)
+    const normalized = quickCode.trim().toUpperCase()
+    if (normalized.length !== 6) {
+      setQuickCodeError(
+        normalizeError("Enter a 6-character check-in code.", {
+          source: "ui",
+          operation: "quick_check_in_lookup",
+          httpStatus: 400,
+          log: false,
         }),
       )
+      return
+    }
+    const found = bookings.find(
+      (b) => (b.check_in_code ?? "").toUpperCase() === normalized,
+    )
+    if (!found) {
+      setQuickCodeError(
+        normalizeError(`No booking found for code "${normalized}" in the selected branch.`, {
+          source: "ui",
+          operation: "quick_check_in_lookup",
+          httpStatus: 404,
+          log: false,
+        }),
+      )
+      return
+    }
+    if (isUnpaidOnlineBooking(found)) {
+      setQuickCodeError(
+        normalizeError("Payment has not been completed for this online booking.", {
+          source: "ui",
+          operation: "quick_check_in_lookup",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
+      return
+    }
+    if (found.needs_refund) {
+      setQuickCodeError(
+        normalizeError("This booking is flagged for refund and cannot be checked in.", {
+          source: "ui",
+          operation: "quick_check_in_lookup",
+          httpStatus: 400,
+          log: false,
+        }),
+      )
+      return
+    }
+    setCheckInError(null)
+    setCheckInMethod("staff_code")
+    setCheckInTarget(found)
+  }
+
+  async function handleConfirmCheckIn() {
+    if (!checkInTarget || pendingBookingId) return
+    setCheckInError(null)
+    setActionError(null)
+    setPendingBookingId(checkInTarget.id)
+    try {
+      await checkInMutation.mutateAsync({
+        bookingId: checkInTarget.id,
+        checkInCode: checkInMethod === "staff_code" ? checkInTarget.check_in_code : undefined,
+        checkedInBy: user?.id ?? null,
+        method: checkInMethod,
+      })
+      const ref = checkInTarget.booking_ref
+      setCheckInTarget(null)
+      setQuickCode("")
+      setNotice(`Checked in booking ${ref}.`)
+    } catch (err) {
+      setCheckInError(
+        normalizeError(err, { source: "supabase_db", operation: "check_in_booking" }),
+      )
+    } finally {
+      setPendingBookingId(null)
     }
   }
 
+  async function handleExtendBooking(booking: PartnerBookingRow, extraMinutes: number) {
+    if (pendingBookingId || !booking.end_time) return
+    setActionError(null)
+    setNotice(null)
+    setPendingBookingId(booking.id)
+    try {
+      const updated = await extendMutation.mutateAsync({
+        bookingId: booking.id,
+        currentEndTime: booking.end_time,
+        extraMinutes,
+      })
+      setNotice(
+        `Extended booking ${booking.booking_ref} by ${extraMinutes}m until ${formatEndsAtLabel(updated.end_time ?? booking.end_time)}.`,
+      )
+    } catch (err) {
+      setActionError(
+        normalizeError(err, { source: "supabase_db", operation: "extend_booking" }),
+      )
+    } finally {
+      setPendingBookingId(null)
+    }
+  }
+
+  async function handleConfirmCancelBooking() {
+    if (!cancelTarget || pendingBookingId) return
+    setCancelError(null)
+    setActionError(null)
+    setPendingBookingId(cancelTarget.id)
+    try {
+      await cancelMutation.mutateAsync(cancelTarget.id)
+      const ref = cancelTarget.booking_ref
+      setCancelTarget(null)
+      setNotice(`Cancelled booking ${ref}.`)
+    } catch (err) {
+      setCancelError(
+        normalizeError(err, { source: "supabase_db", operation: "cancel_booking" }),
+      )
+    } finally {
+      setPendingBookingId(null)
+    }
+  }
+
+  async function runBookingAction(
+    action: "complete" | "no_show" | "cancel",
+    bookingId: string,
+    bookingRef: string,
+  ) {
+    if (pendingBookingId) return
+    setActionError(null)
+    setNotice(null)
+    setPendingBookingId(bookingId)
+    try {
+      if (action === "complete") {
+        await completedMutation.mutateAsync(bookingId)
+        setNotice(`Marked booking ${bookingRef} as completed.`)
+      } else if (action === "no_show") {
+        await noShowMutation.mutateAsync(bookingId)
+        setNotice(`Marked booking ${bookingRef} as no-show.`)
+      } else {
+        await cancelMutation.mutateAsync(bookingId)
+        setNotice(`Cancelled booking ${bookingRef}.`)
+      }
+    } catch (error) {
+      const operation =
+        action === "complete"
+          ? "mark_booking_completed"
+          : action === "no_show"
+            ? "mark_booking_no_show"
+            : "cancel_booking_by_venue"
+      setActionError(
+        normalizeError(error, {
+          source: "supabase_db",
+          operation,
+        }),
+      )
+    } finally {
+      setPendingBookingId(null)
+    }
+  }
+
+  const resourceNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const venue of venues) {
+      const list = venue.resources ?? []
+      const byId = new Map(list.map((r) => [r.id, r]))
+      for (const r of list) {
+        const parent = r.parent_id ? byId.get(r.parent_id) : null
+        map.set(r.id, parent ? `${parent.name} · ${r.name}` : r.name)
+      }
+    }
+    return map
+  }, [venues])
+
+  interface BookingExportRow {
+    branch: string
+    type: "Online" | "Walk-in"
+    roomUnit: string
+    customer: string
+    status: string
+    startTime: string
+    endTime: string
+    amount: number | string
+  }
+
+  const exportRows: BookingExportRow[] = [
+    ...filteredWalkIns.map((item): BookingExportRow => ({
+      branch: item.branchName,
+      type: "Walk-in",
+      roomUnit: `${item.roomName} · ${item.unitName}`,
+      customer: item.playerLabel,
+      status: item.inGrace ? "In Grace" : item.endingSoon ? "Ending Soon" : "Active",
+      startTime: formatExportTimestamp(item.startedAt),
+      endTime: formatExportTimestamp(item.endsAt),
+      amount: "",
+    })),
+    ...filteredBookings.map((b): BookingExportRow => ({
+      branch: venueNames.get(b.venue_id) ?? "Venue",
+      type: b.booking_source === "walk_in" ? "Walk-in" : "Online",
+      roomUnit: (b.resource_id && resourceNameById.get(b.resource_id)) || b.resource_id || "",
+      customer: b.customer_name || b.customer_phone || b.booking_ref || b.id,
+      status: b.status,
+      startTime: formatExportTimestamp(b.start_time),
+      endTime: formatExportTimestamp(b.end_time),
+      amount: Number(b.total_charged ?? 0),
+    })),
+  ]
+
+  const bookingExportColumns = useMemo<ExportColumn<BookingExportRow>[]>(
+    () => [
+      { header: "Branch", value: (r) => r.branch },
+      { header: "Type", value: (r) => r.type },
+      { header: "Room / Unit", value: (r) => r.roomUnit },
+      { header: "Customer / Contact", value: (r) => r.customer, asText: true },
+      { header: "Status", value: (r) => r.status },
+      { header: "Start Time", value: (r) => r.startTime, asText: true },
+      { header: "End Time", value: (r) => r.endTime, asText: true },
+      { header: "Amount (PKR)", value: (r) => r.amount },
+    ],
+    [],
+  )
+
   if (venuesLoading || bookingsQuery.isPending) {
     return <LoadingState label="Loading partner bookings" />
+  }
+  if (!canViewBookings) {
+    return (
+      <Card className="border-border bg-card text-foreground">
+        <CardContent className="flex items-center gap-3 py-10 text-sm text-muted-foreground">
+          <ShieldAlert className="size-5 text-destructive" />
+          You do not have permission to view bookings for this branch.
+        </CardContent>
+      </Card>
+    )
   }
   if (bookingsQuery.isError) {
     return (
@@ -611,15 +988,43 @@ export function PartnerBookingsPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <BranchSelector />
-          <Button
-            type="button"
-            size="sm"
-            onClick={openWalkInModal}
-            className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
-          >
-            <Plus className="size-4" />
-            Walk-In
-          </Button>
+          {activeVenue && !isLocalBranch(activeVenue.id) && !isCombinedView ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setQrModalOpen(true)}
+              className="border-[#a21c78]/35 bg-card text-[#a21c78] hover:border-[#a21c78] hover:bg-[#a21c78]/10 dark:text-[#F0ABDC]"
+            >
+              <QrCode className="size-4" />
+              Venue QR
+            </Button>
+          ) : null}
+          <ExportMenu
+            filename={
+              isCombinedView
+                ? "all-branches-bookings"
+                : `${activeVenue?.name ?? "venue"}-bookings`
+            }
+            sheetName="Bookings & Walk-Ins"
+            columns={bookingExportColumns}
+            rows={exportRows}
+            onExported={(format, count) =>
+              setNotice(`Exported ${count} row(s) as ${format.toUpperCase()}.`)
+            }
+            onError={(err) => setActionError(err)}
+          />
+          {canOperateBookings ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={openWalkInModal}
+              className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+            >
+              <Plus className="size-4" />
+              Walk-In
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -647,371 +1052,801 @@ export function PartnerBookingsPage() {
           title="Updated"
           autoDismissMs={5000}
           onDismiss={() => setNotice(null)}
+          className="border-[#a21c78]/35 bg-[#a21c78]/[0.07] text-[#7e155d] dark:border-[#a21c78]/50 dark:bg-[#a21c78]/15 dark:text-[#f5c2e7]"
         >
           {notice}
         </Notice>
       ) : null}
 
-      {/* Active Walk-Ins Strip */}
-      <Card id="active-walk-ins" className="border-border bg-card text-foreground">
-        <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border/70 pb-3">
-          <div className="flex items-center gap-2">
-            <Clock className="size-4 text-[#a21c78]" />
-            <CardTitle className="text-base">Active Walk-Ins</CardTitle>
-            <Badge className="bg-[#a21c78]/12 text-[11px] font-semibold tabular-nums text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
-              {endingSoonOnly
-                ? `${displayedWalkIns.length} of ${activeWalkIns.length}`
-                : activeWalkIns.length}
-            </Badge>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {graceCount > 0 ? (
-              <button
-                type="button"
-                aria-pressed={endingSoonOnly}
-                onClick={() => setEndingSoonFilter(!endingSoonOnly)}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40",
-                  endingSoonOnly
-                    ? "bg-destructive text-white hover:bg-destructive/90"
-                    : "bg-destructive/15 text-destructive hover:bg-destructive/20",
-                )}
-              >
-                <AlertTriangle className="size-3" />
-                {graceCount} in grace
-              </button>
-            ) : null}
-            {endingSoonCount > 0 ? (
-              <button
-                type="button"
-                aria-pressed={endingSoonOnly}
-                onClick={() => setEndingSoonFilter(!endingSoonOnly)}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40",
-                  endingSoonOnly
-                    ? "bg-amber-600 text-white hover:bg-amber-700"
-                    : "bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-400",
-                )}
-              >
-                <AlertTriangle className="size-3" />
-                {endingSoonCount} ending soon
-              </button>
-            ) : null}
-            {endingSoonOnly ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => setEndingSoonFilter(false)}
-                className="border-border bg-background hover:border-[#a21c78] hover:text-[#a21c78]"
-              >
-                Show all
-              </Button>
-            ) : null}
-          </div>
-        </CardHeader>
-        <CardContent className="pt-4">
-          {activeWalkIns.length === 0 ? (
-            <p className="py-4 text-center text-xs text-muted-foreground">
-              No active walk-in sessions right now. Click <strong>+ Walk-In</strong> or mark any
-              unit occupied from Venue → Layout.
+      {/* Top KPI Cards */}
+      <div
+        className={cn(
+          "grid gap-3",
+          endingSoonCount > 0 || graceCount > 0 || endingSoonOnly
+            ? "grid-cols-2 lg:grid-cols-4"
+            : "grid-cols-1 sm:grid-cols-3",
+        )}
+      >
+        <Card className="border-border bg-card text-foreground">
+          <CardContent className="p-4">
+            <p className="text-[11px] font-medium text-muted-foreground">Checked-In Now</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-[#a21c78] dark:text-[#F0ABDC]">
+              {checkedInNowCount}
             </p>
-          ) : displayedWalkIns.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-4 text-center">
-              <p className="text-xs text-muted-foreground">
-                No units with 10 min left or overdue right now.
+            <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+              {checkedInBookingsCount} online · {activeWalkIns.length} walk-in
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="border-border bg-card text-foreground">
+          <CardContent className="p-4">
+            <p className="text-[11px] font-medium text-muted-foreground">Arriving Soon (60m)</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-foreground">
+              {arrivingSoonCount}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">Upcoming confirmed</p>
+          </CardContent>
+        </Card>
+        <Card className="border-border bg-card text-foreground">
+          <CardContent className="p-4">
+            <p className="text-[11px] font-medium text-muted-foreground">Auto No-Show (Today)</p>
+            <p
+              className={cn(
+                "mt-1 text-2xl font-bold tabular-nums",
+                autoNoShowTodayCount > 0 ? "text-amber-600 dark:text-amber-400" : "text-foreground",
+              )}
+            >
+              {autoNoShowTodayCount}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">Past +15m check-in window</p>
+          </CardContent>
+        </Card>
+        {endingSoonCount > 0 || graceCount > 0 || endingSoonOnly ? (
+          <Card
+            role="button"
+            tabIndex={0}
+            aria-pressed={endingSoonOnly}
+            onClick={() => setEndingSoonFilter(!endingSoonOnly)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                setEndingSoonFilter(!endingSoonOnly)
+              }
+            }}
+            className={cn(
+              "cursor-pointer border-border bg-card text-foreground transition-colors hover:border-[#a21c78]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a21c78]/40",
+              endingSoonOnly ? "border-[#a21c78] ring-1 ring-[#a21c78]/30" : "",
+            )}
+          >
+            <CardContent className="p-4">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                {endingSoonCount > 0 && graceCount > 0
+                  ? "Ending Soon / Grace"
+                  : graceCount > 0
+                    ? "Grace / Overdue"
+                    : endingSoonCount > 0
+                      ? "Ending Soon"
+                      : "Ending Soon Filter"}
               </p>
+              <p
+                className={cn(
+                  "mt-1 text-2xl font-bold tabular-nums",
+                  graceCount > 0
+                    ? "text-destructive"
+                    : endingSoonCount > 0
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "text-foreground",
+                )}
+              >
+                {endingSoonCount + graceCount}
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                {[
+                  endingSoonCount > 0 ? `${endingSoonCount} ending` : null,
+                  graceCount > 0 ? `${graceCount} in grace` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "Filter active · click to clear"}
+              </p>
+            </CardContent>
+          </Card>
+        ) : null}
+      </div>
+
+      {/* Quick Check-In Action Bar */}
+      {canOperateBookings ? (
+        <Card className="border-[#a21c78]/25 bg-[#a21c78]/[0.04] text-foreground">
+          <CardContent className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#a21c78] text-white">
+                <KeyRound className="size-4" />
+              </span>
+              <div>
+                <p className="text-xs font-semibold text-foreground">Quick Check-In</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Enter a 6-character booking code to verify and check in a guest immediately.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                value={quickCode}
+                maxLength={6}
+                onChange={(e) => {
+                  setQuickCode(e.target.value.toUpperCase())
+                  setQuickCodeError(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleQuickCodeLookup()
+                }}
+                placeholder="e.g. A7K9M2"
+                className="h-9 w-36 bg-card font-mono text-xs uppercase tracking-widest focus-visible:ring-[#a21c78]/40"
+              />
               <Button
                 type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => setEndingSoonFilter(false)}
-                className="border-border bg-background hover:border-[#a21c78] hover:text-[#a21c78]"
+                size="sm"
+                onClick={handleQuickCodeLookup}
+                className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
               >
-                Show all active walk-ins
+                <UserCheck className="size-3.5" />
+                Verify
               </Button>
             </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {displayedWalkIns.map((item) => (
-                <div
-                  key={item.key}
+          </CardContent>
+          {quickCodeError ? (
+            <div className="px-3.5 pb-3.5">
+              <ErrorAlert
+                error={quickCodeError}
+                operation={quickCodeError.operation}
+                onDismiss={() => setQuickCodeError(null)}
+              />
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {/* Unified Filter Bar */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-border bg-background p-0.5">
+            {TYPE_FILTER_OPTIONS.map((opt) => {
+              const active = typeFilter === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setTypeFilter(opt.id)}
                   className={cn(
-                    "flex flex-col justify-between gap-3 rounded-xl border p-3.5 text-xs",
-                    item.remaining.isOverdue
-                      ? "border-destructive/50 bg-destructive/10"
-                      : item.endingSoon
-                        ? "border-amber-500/50 bg-amber-500/10"
-                        : "border-border bg-background",
+                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    active
+                      ? "bg-[#a21c78] text-white"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate font-bold text-foreground">
-                        {item.roomName} · {item.unitName}
-                      </p>
-                      <p className="truncate text-[11px] text-muted-foreground">
-                        {item.playerLabel}
-                        {isCombinedView ? ` · ${item.branchName}` : ""}
-                      </p>
-                    </div>
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {STATUS_FILTER_OPTIONS.map((opt) => {
+              const active = statusFilter === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter(opt.id)}
+                  className={cn(
+                    "cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                    active
+                      ? "border-[#a21c78] bg-[#a21c78] text-white"
+                      : "border-border bg-background text-muted-foreground hover:border-[#a21c78]/40 hover:text-foreground",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="relative w-full lg:w-72">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search name, phone, ref, or code"
+            className="h-9 border-border bg-background pl-9 text-xs"
+          />
+        </div>
+      </div>
+
+      {/* Unified Front-Desk Card Grid */}
+      {filteredWalkIns.length === 0 && filteredBookings.length === 0 ? (
+        <Card className="border-border bg-card text-foreground">
+          <CardContent className="py-10">
+            <EmptyState
+              title="No bookings or walk-ins match"
+              description={
+                bookings.length === 0 && activeWalkIns.length === 0
+                  ? "Reservations and live walk-ins will appear here."
+                  : "Adjust your type, status, or search filter."
+              }
+            />
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {filteredWalkIns.map((item) => (
+            <Card
+              key={item.key}
+              className={cn(
+                "flex flex-col justify-between gap-3 border-border bg-card p-4 text-xs text-foreground",
+                item.remaining.isOverdue
+                  ? "border-destructive/50 bg-destructive/[0.06]"
+                  : item.endingSoon
+                    ? "border-amber-500/50 bg-amber-500/[0.06]"
+                    : "",
+              )}
+            >
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge className="bg-[#a21c78]/12 text-[10px] font-semibold text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
+                      Walk-In
+                    </Badge>
                     <Badge
                       className={cn(
-                        "shrink-0 text-[10px] font-semibold tabular-nums text-white",
+                        "text-[10px] font-semibold tabular-nums text-white",
                         item.remaining.isOverdue
                           ? "bg-destructive hover:bg-destructive"
                           : item.endingSoon
                             ? "bg-amber-600 hover:bg-amber-600"
-                            : "bg-[#a21c78] hover:bg-[#a21c78]",
+                            : "bg-emerald-600 hover:bg-emerald-600",
                       )}
                     >
                       {item.remaining.badgeLabel}
                     </Badge>
                   </div>
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    {isCombinedView ? item.branchName : ""}
+                  </span>
+                </div>
 
-                  {item.inGrace && item.remaining.graceLabel ? (
-                    <div className="flex items-center gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] font-medium text-destructive">
-                      <Clock className="size-3 shrink-0" />
-                      <span className="truncate tabular-nums">{item.remaining.graceLabel}</span>
-                    </div>
-                  ) : null}
+                <div>
+                  <p className="truncate text-sm font-bold text-foreground">
+                    {item.roomName} · {item.unitName}
+                  </p>
+                  <p className="truncate text-[11px] text-muted-foreground">{item.playerLabel}</p>
+                </div>
 
-                  {item.nextBooking ? (
-                    <div
-                      className={cn(
-                        "flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]",
-                        item.nextBooking.overlapsActive || item.nextBooking.isSoon
-                          ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
-                          : "border-border bg-card text-muted-foreground",
-                      )}
-                    >
-                      <AlertTriangle className="size-3 shrink-0" />
-                      <span className="truncate tabular-nums">
-                        {item.nextBooking.overlapsActive
-                          ? `Overlaps booking at ${formatEndsAtLabel(item.nextBooking.startTime)}`
-                          : `Next up: ${formatEndsAtLabel(item.nextBooking.startTime)}`}
-                      </span>
-                    </div>
-                  ) : null}
+                <div className="flex items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground">
+                  <Clock className="size-3.5 shrink-0 text-[#a21c78]" />
+                  <span>
+                    {formatEndsAtLabel(item.startedAt)} – {formatEndsAtLabel(item.endsAt)}
+                  </span>
+                </div>
 
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] tabular-nums text-muted-foreground">
-                        {formatEndsAtLabel(item.startedAt)} – {formatEndsAtLabel(item.endsAt)}
-                      </span>
+                {item.inGrace && item.remaining.graceLabel ? (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] font-medium text-destructive">
+                    <Clock className="size-3 shrink-0" />
+                    <span className="truncate tabular-nums">{item.remaining.graceLabel}</span>
+                  </div>
+                ) : null}
+
+                {item.nextBooking ? (
+                  <div
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]",
+                      item.nextBooking.overlapsActive || item.nextBooking.isSoon
+                        ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                        : "border-border bg-background text-muted-foreground",
+                    )}
+                  >
+                    <AlertTriangle className="size-3 shrink-0" />
+                    <span className="truncate tabular-nums">
+                      {item.nextBooking.overlapsActive
+                        ? `Overlaps booking at ${formatEndsAtLabel(item.nextBooking.startTime)}`
+                        : `Next up: ${formatEndsAtLabel(item.nextBooking.startTime)}`}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              {canOperateBookings ? (
+                <div className="space-y-2 border-t border-border/70 pt-3">
+                  <div className="flex items-center gap-1.5">
+                    {EXTENSION_DURATIONS.map((mins) => (
                       <Button
+                        key={mins}
                         type="button"
                         size="xs"
-                        className="bg-foreground text-background hover:bg-foreground/90"
+                        variant="outline"
+                        className="flex-1 border-border bg-background tabular-nums hover:border-[#a21c78] hover:text-[#a21c78]"
                         onClick={() => {
                           const snapshot = occupancy.sessions[item.key] ?? null
+                          const overlap = findExtensionOverlapBooking(
+                            allScopedBookings,
+                            item.branchId,
+                            item.unitId,
+                            item.parentRoomId,
+                            item.endsAt,
+                            mins,
+                            occupancy.nowMs,
+                          )
                           setActionError(null)
                           try {
-                            occupancy.releaseUnit(item.branchId, item.unitId)
-                            setWarningNotice(null)
-                            setNotice(`${item.unitName} ended and is now available.`)
+                            const updated = occupancy.extendWalkIn(
+                              item.branchId,
+                              item.unitId,
+                              mins,
+                            )
+                            if (updated) {
+                              setNotice(
+                                `${item.unitName} extended by ${mins}m until ${formatEndsAtLabel(updated.endsAt)}.`,
+                              )
+                              setWarningNotice(
+                                overlap
+                                  ? `${item.unitName} now overlaps an upcoming booking starting at ${formatEndsAtLabel(overlap.startTime)}.`
+                                  : null,
+                              )
+                            }
                           } catch (err) {
                             restoreOccupancySession(item.branchId, item.unitId, snapshot)
                             setActionError(
                               normalizeError(err, {
                                 source: "ui",
-                                operation: "end_walk_in_session",
+                                operation: "extend_walk_in_session",
                               }),
                             )
                           }
                         }}
                       >
-                        <RotateCcw className="size-3" />
-                        End Session
+                        <Plus className="size-3" />
+                        {mins}m
                       </Button>
-                    </div>
+                    ))}
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    className="w-full bg-foreground text-background hover:bg-foreground/90"
+                    onClick={() => {
+                      const snapshot = occupancy.sessions[item.key] ?? null
+                      setActionError(null)
+                      try {
+                        occupancy.releaseUnit(item.branchId, item.unitId)
+                        setWarningNotice(null)
+                        setNotice(`${item.unitName} ended and is now available.`)
+                      } catch (err) {
+                        restoreOccupancySession(item.branchId, item.unitId, snapshot)
+                        setActionError(
+                          normalizeError(err, {
+                            source: "ui",
+                            operation: "end_walk_in_session",
+                          }),
+                        )
+                      }
+                    }}
+                  >
+                    <RotateCcw className="size-3" />
+                    End Session
+                  </Button>
+                </div>
+              ) : null}
+            </Card>
+          ))}
 
-                    <div className="flex items-center gap-1.5">
-                      {EXTENSION_DURATIONS.map((mins) => (
+          {filteredBookings.map((booking) => {
+            const isCheckedIn = booking.status === "checked_in" || Boolean(booking.checked_in_at)
+            const isRefundRequired = Boolean(booking.needs_refund)
+            const canMutateBooking = !isUnpaidOnlineBooking(booking) && !isRefundRequired
+            const canCheckIn =
+              canOperateBookings &&
+              canMutateBooking &&
+              booking.status === "confirmed" &&
+              !booking.checked_in_at
+            const canComplete =
+              canOperateBookings &&
+              canMutateBooking &&
+              (booking.status === "confirmed" || booking.status === "checked_in")
+            const canExtend =
+              canOperateBookings &&
+              canMutateBooking &&
+              Boolean(booking.end_time) &&
+              (booking.status === "confirmed" || booking.status === "checked_in")
+            const canNoShow =
+              canOperateBookings &&
+              canMutateBooking &&
+              booking.status === "confirmed" &&
+              !booking.checked_in_at
+            const canCancel =
+              canCancelBookings &&
+              !isRefundRequired &&
+              (booking.status === "confirmed" || booking.status === "checked_in")
+            const resourceLabel =
+              (booking.resource_id && resourceNameById.get(booking.resource_id)) || "Venue Resource"
+            const isBusy = pendingBookingId === booking.id
+
+            return (
+              <Card
+                key={booking.id}
+                className="flex flex-col justify-between gap-3 border-border bg-card p-4 text-xs text-foreground"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant="outline"
+                        className="border-border bg-background text-[10px] font-semibold"
+                      >
+                        {booking.booking_source === "walk_in" ? "Walk-In" : "Online"}
+                      </Badge>
+                      <StatusBadge status={isCheckedIn && booking.status === "confirmed" ? "checked_in" : booking.status} />
+                      <StatusBadge status={booking.payment_status} />
+                      {isRefundRequired ? (
+                        <Badge
+                          variant="outline"
+                          className="border-amber-500/40 bg-amber-500/10 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                        >
+                          Refund required
+                        </Badge>
+                      ) : null}
+                      {booking.check_in_method ? (
+                        <Badge
+                          variant="outline"
+                          className="border-[#a21c78]/30 bg-[#a21c78]/[0.06] text-[10px] font-semibold text-[#a21c78] dark:text-[#F0ABDC]"
+                        >
+                          {booking.check_in_method === "qr_self" ? "QR Self" : "Staff Override"}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    {booking.check_in_code ? (
+                      <Badge className="bg-[#a21c78]/12 font-mono text-[10px] font-bold tracking-wider text-[#a21c78] hover:bg-[#a21c78]/12 dark:bg-[#a21c78]/25 dark:text-[#F0ABDC]">
+                        {booking.check_in_code}
+                      </Badge>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <p className="truncate text-sm font-bold text-foreground">{resourceLabel}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {booking.customer_name || booking.booking_ref}
+                      {booking.customer_phone ? ` · ${booking.customer_phone}` : ""}
+                      {isCombinedView ? ` · ${venueNames.get(booking.venue_id) ?? "Venue"}` : ""}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 tabular-nums text-muted-foreground">
+                      <Clock className="size-3.5 shrink-0 text-[#a21c78]" />
+                      {booking.start_time && booking.end_time
+                        ? `${formatEndsAtLabel(booking.start_time)} – ${formatEndsAtLabel(booking.end_time)}`
+                        : formatDateTime(booking.created_at)}
+                    </span>
+                    <span className="text-sm font-bold tabular-nums text-foreground">
+                      {formatCurrency(booking.total_charged)}
+                    </span>
+                  </div>
+                </div>
+
+                {canCheckIn || canExtend || canComplete || canNoShow || canCancel ? (
+                  <div className="space-y-2 border-t border-border/70 pt-3">
+                    {canExtend ? (
+                      <div className="flex items-center gap-1.5">
+                        {EXTENSION_DURATIONS.map((mins) => (
+                          <Button
+                            key={mins}
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={isBusy || pendingBookingId !== null}
+                            onClick={() => void handleExtendBooking(booking, mins)}
+                            className="flex-1 border-border bg-background tabular-nums hover:border-[#a21c78] hover:text-[#a21c78]"
+                          >
+                            <Plus className="size-3" />
+                            {mins}m
+                          </Button>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {canCheckIn ? (
                         <Button
-                          key={mins}
+                          type="button"
+                          size="xs"
+                          disabled={pendingBookingId !== null}
+                          onClick={() => {
+                            setCheckInError(null)
+                            setCheckInMethod("staff_manual")
+                            setCheckInTarget(booking)
+                          }}
+                          className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+                        >
+                          <UserCheck className="size-3.5" />
+                          Check In
+                        </Button>
+                      ) : null}
+                      {canComplete ? (
+                        <Button
                           type="button"
                           size="xs"
                           variant="outline"
-                          className="flex-1 border-border bg-card tabular-nums hover:border-[#a21c78] hover:text-[#a21c78]"
-                          onClick={() => {
-                            const snapshot = occupancy.sessions[item.key] ?? null
-                            const overlap = findExtensionOverlapBooking(
-                              allScopedBookings,
-                              item.branchId,
-                              item.unitId,
-                              item.parentRoomId,
-                              item.endsAt,
-                              mins,
-                              occupancy.nowMs,
-                            )
-                            setActionError(null)
-                            try {
-                              const updated = occupancy.extendWalkIn(
-                                item.branchId,
-                                item.unitId,
-                                mins,
-                              )
-                              if (updated) {
-                                setNotice(
-                                  `${item.unitName} extended by ${mins}m until ${formatEndsAtLabel(updated.endsAt)}.`,
-                                )
-                                if (overlap) {
-                                  setWarningNotice(
-                                    `${item.unitName} now overlaps an upcoming booking starting at ${formatEndsAtLabel(overlap.startTime)}.`,
-                                  )
-                                } else {
-                                  setWarningNotice(null)
-                                }
-                              }
-                            } catch (err) {
-                              restoreOccupancySession(item.branchId, item.unitId, snapshot)
-                              setActionError(
-                                normalizeError(err, {
-                                  source: "ui",
-                                  operation: "extend_walk_in_session",
-                                }),
-                              )
-                            }
-                          }}
+                          disabled={pendingBookingId !== null}
+                          onClick={() =>
+                            void runBookingAction("complete", booking.id, booking.booking_ref)
+                          }
+                          className="border-[#a21c78]/35 bg-background text-[#a21c78] hover:border-[#a21c78] hover:bg-[#a21c78]/10 dark:text-[#F0ABDC]"
                         >
-                          <Plus className="size-3" />
-                          {mins}m
+                          <CheckCircle2 className="size-3.5" />
+                          Complete
                         </Button>
-                      ))}
+                      ) : null}
+                      {canNoShow ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={pendingBookingId !== null}
+                          onClick={() =>
+                            void runBookingAction("no_show", booking.id, booking.booking_ref)
+                          }
+                          className="border-border bg-background"
+                        >
+                          <UserX className="size-3.5" />
+                          No-Show
+                        </Button>
+                      ) : null}
+                      {canCancel ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={pendingBookingId !== null}
+                          onClick={() => {
+                            setCancelError(null)
+                            setCancelTarget(booking)
+                          }}
+                          className="border-destructive/35 bg-background text-destructive hover:border-destructive hover:bg-destructive/10"
+                        >
+                          <XCircle className="size-3.5" />
+                          Cancel
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
-                </div>
-              ))}
+                ) : null}
+              </Card>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Quiet separate section for unpaid online checkouts (no check-in / action buttons) */}
+      {awaitingPaymentBookings.length > 0 ? (
+        <div className="rounded-xl border border-border bg-card/60">
+          <button
+            type="button"
+            aria-expanded={showAwaitingPayment}
+            onClick={() => setShowAwaitingPayment((prev) => !prev)}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <span>
+              Awaiting payment / unpaid online attempts ({awaitingPaymentBookings.length})
+            </span>
+            <span className="text-[11px] font-medium text-[#a21c78]">
+              {showAwaitingPayment ? "Hide" : "Show"}
+            </span>
+          </button>
+          {showAwaitingPayment ? (
+            <div className="grid grid-cols-1 gap-3 border-t border-border p-3.5 lg:grid-cols-2 xl:grid-cols-3">
+              {awaitingPaymentBookings.map((booking) => {
+                const resourceLabel =
+                  (booking.resource_id && resourceNameById.get(booking.resource_id)) ||
+                  "Venue Resource"
+                const label =
+                  booking.payment_status === "failed"
+                    ? "Payment failed"
+                    : booking.status === "expired"
+                      ? "Expired"
+                      : "Awaiting payment"
+                return (
+                  <Card
+                    key={booking.id}
+                    className="border-border/80 bg-background/70 p-3.5 text-xs text-muted-foreground"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge
+                        variant="outline"
+                        className="border-amber-500/35 bg-amber-500/10 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                      >
+                        {label}
+                      </Badge>
+                      <span className="font-mono text-[10px]">{booking.booking_ref}</span>
+                    </div>
+                    <p className="mt-2 truncate text-sm font-semibold text-foreground">
+                      {resourceLabel}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="tabular-nums">
+                        {booking.start_time && booking.end_time
+                          ? `${formatEndsAtLabel(booking.start_time)} – ${formatEndsAtLabel(booking.end_time)}`
+                          : formatDateTime(booking.created_at)}
+                      </span>
+                      <span className="font-semibold tabular-nums text-foreground">
+                        {formatCurrency(booking.total_charged)}
+                      </span>
+                    </div>
+                  </Card>
+                )
+              })}
             </div>
-          )}
-        </CardContent>
-      </Card>
+          ) : null}
+        </div>
+      ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="border-border bg-card text-foreground">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Total bookings</CardTitle>
-            <Search className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{bookings.length}</div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {isMultiBranch ? "Across selected scope" : "For your venue"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border bg-card text-foreground">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Needs attention</CardTitle>
-            <UserX className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{pendingActions}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Confirmed reservations</p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border bg-card text-foreground">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Paid payout</CardTitle>
-            <CircleDollarSign className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{formatCurrency(paidPayout)}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Backend ledger snapshot</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card className="border-border bg-card text-foreground">
-        <CardHeader className="border-b border-border/70">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div>
-              <CardTitle className="text-base">Reservation ledger</CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Booking and payment states are tracked independently.
+      {/* Check-In Confirmation Modal */}
+      <Dialog
+        open={checkInTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && pendingBookingId === null) {
+            setCheckInTarget(null)
+            setCheckInError(null)
+          }
+        }}
+      >
+        <DialogContent className="border-border bg-card text-foreground sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <UserCheck className="size-4 text-[#a21c78]" />
+              Confirm Guest Check-In
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Verify booking details before checking the guest in.
+            </DialogDescription>
+          </DialogHeader>
+          {checkInTarget ? (
+            <div className="space-y-2 rounded-xl border border-border bg-background p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-bold text-foreground">
+                  {checkInTarget.booking_ref}
+                </span>
+                {checkInTarget.check_in_code ? (
+                  <Badge className="bg-[#a21c78] font-mono text-[10px] font-bold tracking-widest text-white">
+                    {checkInTarget.check_in_code}
+                  </Badge>
+                ) : null}
+              </div>
+              <p className="font-medium text-foreground">
+                {(checkInTarget.resource_id && resourceNameById.get(checkInTarget.resource_id)) ||
+                  "Venue Resource"}
               </p>
+              <p className="text-muted-foreground">
+                {checkInTarget.customer_name || "Guest"}
+                {checkInTarget.customer_phone ? ` · ${checkInTarget.customer_phone}` : ""}
+              </p>
+              <div className="flex items-center justify-between border-t border-border/60 pt-2">
+                <span className="tabular-nums text-muted-foreground">
+                  {checkInTarget.start_time && checkInTarget.end_time
+                    ? `${formatEndsAtLabel(checkInTarget.start_time)} – ${formatEndsAtLabel(checkInTarget.end_time)}`
+                    : formatDateTime(checkInTarget.created_at)}
+                </span>
+                <span className="font-bold tabular-nums text-foreground">
+                  {formatCurrency(checkInTarget.total_charged)}
+                </span>
+              </div>
             </div>
-            <div className="relative sm:w-72">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search reference or venue"
-                className="border-border bg-card pl-10"
-              />
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-5">
-          {filteredBookings.length === 0 ? (
-            <EmptyState
-              title="No bookings found"
-              description={
-                bookings.length === 0
-                  ? "Reservations for your published venues will appear here."
-                  : "Try a different reference or venue name."
-              }
+          ) : null}
+          {checkInError ? (
+            <ErrorAlert
+              error={checkInError}
+              operation={checkInError.operation}
+              onDismiss={() => setCheckInError(null)}
             />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Reference</TableHead>
-                    <TableHead>Venue</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead>Booking status</TableHead>
-                    <TableHead>Payment</TableHead>
-                    <TableHead className="text-right">Your payout</TableHead>
-                    <TableHead className="text-right">Action</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredBookings.map((booking) => (
-                    <TableRow key={booking.id}>
-                      <TableCell className="font-mono font-semibold">
-                        {booking.booking_ref}
-                      </TableCell>
-                      <TableCell>{venueNames.get(booking.venue_id) ?? "Venue"}</TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
-                        {formatDateTime(booking.created_at)}
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={booking.status} />
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={booking.payment_status} />
-                      </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums">
-                        {formatCurrency(booking.venue_payout_amount)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {booking.status === "confirmed" ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="border-border bg-card"
-                            disabled={noShowMutation.isPending}
-                            onClick={() => void markNoShow(booking.id, booking.booking_ref)}
-                          >
-                            <UserX className="size-3.5" />
-                            No-show
-                          </Button>
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pendingBookingId !== null}
+              onClick={() => {
+                setCheckInTarget(null)
+                setCheckInError(null)
+              }}
+            >
+              Close
+            </Button>
+            <Button
+              type="button"
+              disabled={
+                pendingBookingId !== null ||
+                !checkInTarget ||
+                Boolean(checkInTarget.checked_in_at) ||
+                checkInTarget.status === "checked_in"
+              }
+              onClick={() => void handleConfirmCheckIn()}
+              className="bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+            >
+              {pendingBookingId ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <UserCheck className="size-3.5" />
+              )}
+              Confirm Check In
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Venue Static Check-In QR Poster Modal */}
+      <VenueQrModal
+        open={qrModalOpen}
+        onOpenChange={setQrModalOpen}
+        venueId={activeVenue && !isLocalBranch(activeVenue.id) ? activeVenue.id : null}
+        venueName={activeVenue?.name ?? "Venue"}
+        venueAddress={activeVenue?.address}
+        canRegenerate={
+          can("edit_venue_profile") || can("manage_team") || canOperateBookings
+        }
+        onNotice={(msg) => setNotice(msg)}
+      />
+
+      {/* Cancel Booking Confirmation Modal */}
+      <Dialog
+        open={cancelTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && pendingBookingId === null) {
+            setCancelTarget(null)
+            setCancelError(null)
+          }
+        }}
+      >
+        <DialogContent className="border-border bg-card text-foreground sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cancel booking {cancelTarget?.booking_ref}?</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              This marks the reservation as cancelled by the venue and frees up front-desk status.
+            </DialogDescription>
+          </DialogHeader>
+          {cancelError ? (
+            <ErrorAlert
+              error={cancelError}
+              operation={cancelError.operation}
+              onDismiss={() => setCancelError(null)}
+            />
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pendingBookingId !== null}
+              onClick={() => {
+                setCancelTarget(null)
+                setCancelError(null)
+              }}
+            >
+              Keep Booking
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={pendingBookingId !== null}
+              onClick={() => void handleConfirmCancelBooking()}
+            >
+              {pendingBookingId ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <XCircle className="size-3.5" />
+              )}
+              Cancel Booking
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Quick + Walk-In Modal */}
       <Dialog

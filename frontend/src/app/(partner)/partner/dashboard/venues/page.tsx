@@ -30,11 +30,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { ErrorAlert } from "@/components/app/error-alert"
+import { ExportMenu } from "@/components/app/export-menu"
 import { Notice } from "@/components/app/notice"
 import { BranchEditorView } from "@/components/partner/branch-editor-view"
 import { useNewLocationModal } from "@/components/partner/new-location-modal"
 import { useVenuePermissions } from "@/components/partner/venue-permissions-provider"
 import { normalizeError, type AppError } from "@/lib/errors"
+import type { ExportColumn } from "@/lib/export-data"
 import { getBranchPublishReadiness, isLocalBranchId } from "@/lib/partner-branches"
 import type { VenueWithResources } from "@/lib/queries/partner"
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser"
@@ -172,17 +174,59 @@ export default function PartnerVenuesPage() {
           </p>
         </div>
 
-        {isOwner ? (
-          <Button
-            type="button"
-            size="sm"
-            onClick={openNewLocationModal}
-            className="w-fit bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
-          >
-            <Plus className="size-4" />
-            Add Branch
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <ExportMenu
+            filename="khel-branches"
+            sheetName="Branches"
+            rows={venues}
+            columns={[
+              { header: "Branch Name", value: (v) => v.name },
+              { header: "Area Label", value: (v) => branchesById[v.id]?.areaLabel ?? "" },
+              { header: "Status", value: (v) => v.status },
+              {
+                header: "Operating Hours Summary",
+                value: (v) => {
+                  const hours = v.operating_hours
+                  if (!hours || typeof hours !== "object" || Array.isArray(hours)) return "Not set"
+                  const entries = Object.entries(hours as Record<string, unknown>)
+                    .filter(([, val]) => val && typeof val === "object")
+                    .map(([day, val]) => {
+                      const rec = val as { open?: string; close?: string; is_24h?: boolean }
+                      const short = day.slice(0, 3)
+                      return rec.is_24h
+                        ? `${short}: 24h`
+                        : rec.open && rec.close
+                          ? `${short}: ${rec.open}-${rec.close}`
+                          : ""
+                    })
+                    .filter(Boolean)
+                  return entries.length > 0 ? entries.join(" | ") : "Not set"
+                },
+              },
+              { header: "Rooms Count", value: (v) => branchesById[v.id]?.roomCount ?? 0 },
+              { header: "Units Count", value: (v) => branchesById[v.id]?.unitCount ?? 0 },
+              { header: "Active Units", value: (v) => branchesById[v.id]?.activeUnitCount ?? 0 },
+              { header: "Address", value: (v) => v.address ?? "" },
+              { header: "Business Email", value: (v) => v.business_email ?? "" },
+              { header: "Business Phone", value: (v) => v.business_phone ?? "", asText: true },
+            ] satisfies ExportColumn<VenueWithResources>[]}
+            onExported={(format, count) =>
+              setNotice(`Exported ${count} branch(es) as ${format.toUpperCase()}.`)
+            }
+            onError={(err) => setPageError(err)}
+          />
+          {isOwner ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={openNewLocationModal}
+              className="w-fit bg-[#a21c78] text-white hover:bg-[#a21c78]/90"
+            >
+              <Plus className="size-4" />
+              Add Branch
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {pageError ? (

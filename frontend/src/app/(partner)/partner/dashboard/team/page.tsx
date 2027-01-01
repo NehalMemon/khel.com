@@ -64,9 +64,14 @@ import { PARTNER_PERMISSIONS, type PartnerPermission } from "@/lib/partner-permi
 
 const PERMISSION_LABELS: Record<PartnerPermission, string> = {
   view_analytics: "View Analytics",
+  "finance.view": "View Finance & Payouts",
+  "exports.run": "Run CSV / Excel Exports",
   manage_zones: "Manage Zones & Units",
   toggle_maintenance: "Toggle Maintenance",
-  manage_bookings: "Manage Bookings",
+  manage_bookings: "Manage Bookings (All)",
+  "bookings.view": "View Bookings",
+  "bookings.operate": "Check-In & Operate Bookings",
+  "bookings.refund_cancel": "Cancel & Refund Bookings",
   apply_manual_discount: "Apply Manual Discounts",
   manage_team: "Manage Team & Roles",
   view_logs: "View Audit Logs",
@@ -412,6 +417,51 @@ export default function PartnerTeamPage() {
     )
   }
 
+  async function handleUpdateMemberRole(memberId: string, roleId: string) {
+    setError(null)
+    setNotice(null)
+    try {
+      await updateMemberMutation.mutateAsync({ memberId, roleId })
+      setNotice("Updated staff member role.")
+    } catch (err) {
+      setError(normalizeError(err, { source: "supabase_db", operation: "update_staff_role" }))
+    }
+  }
+
+  async function handleToggleMemberActive(memberId: string, currentlyActive: boolean) {
+    setError(null)
+    setNotice(null)
+    try {
+      await updateMemberMutation.mutateAsync({ memberId, isActive: !currentlyActive })
+      setNotice(currentlyActive ? "Staff member suspended." : "Staff member activated.")
+    } catch (err) {
+      setError(normalizeError(err, { source: "supabase_db", operation: "toggle_staff_status" }))
+    }
+  }
+
+  async function handleRemoveMember(memberId: string) {
+    setError(null)
+    setNotice(null)
+    try {
+      await removeMemberMutation.mutateAsync(memberId)
+      removeStaffAssignment(memberId)
+      setNotice("Staff member removed.")
+    } catch (err) {
+      setError(normalizeError(err, { source: "supabase_db", operation: "remove_staff_member" }))
+    }
+  }
+
+  async function handleDeleteRole(roleId: string, roleTitle: string) {
+    setError(null)
+    setNotice(null)
+    try {
+      await deleteRoleMutation.mutateAsync(roleId)
+      setNotice(`Deleted role "${roleTitle}".`)
+    } catch (err) {
+      setError(normalizeError(err, { source: "supabase_db", operation: "delete_custom_role" }))
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -476,52 +526,6 @@ export default function PartnerTeamPage() {
                     ))}
                   </div>
                 </div>
-                {isMultiBranch ? (
-                  <div className="space-y-1.5">
-                    <Label>Branch Access Scope</Label>
-                    <Select
-                      value={inviteScope}
-                      onValueChange={(value) => {
-                        const nextScope = value as BranchAccessScope
-                        setInviteScope(nextScope)
-                        if (nextScope === "single" && venueId) {
-                          setInviteBranchIds([venueId])
-                        } else if (nextScope === "multi" && inviteBranchIds.length === 0 && venueId) {
-                          setInviteBranchIds([venueId])
-                        }
-                      }}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="single">Single Branch ({activeVenue.name})</SelectItem>
-                        {!isRestrictedSingleBranch ? (
-                          <>
-                            <SelectItem value="multi">Multiple Branches</SelectItem>
-                            <SelectItem value="all">All Branches (Admin / Manager)</SelectItem>
-                          </>
-                        ) : null}
-                      </SelectContent>
-                    </Select>
-                    {inviteScope === "multi" ? (
-                      <div className="mt-2 grid gap-1.5 rounded-lg border border-border p-2.5">
-                        {allBranches.map((branch) => (
-                          <label
-                            key={branch.id}
-                            className="flex cursor-pointer items-center gap-2 text-xs"
-                          >
-                            <Checkbox
-                              checked={inviteBranchIds.includes(branch.id)}
-                              onCheckedChange={() => toggleInviteBranch(branch.id)}
-                            />
-                            <span>{branch.name}</span>
-                          </label>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
                 <DialogFooter>
                   <Button type="button" variant="outline" onClick={() => setRoleOpen(false)}>
                     Cancel
@@ -704,10 +708,7 @@ export default function PartnerTeamPage() {
                         <Select
                           value={m.role_id}
                           onValueChange={(nextRoleId) =>
-                            void updateMemberMutation.mutateAsync({
-                              memberId: m.id,
-                              roleId: nextRoleId,
-                            })
+                            void handleUpdateMemberRole(m.id, nextRoleId)
                           }
                         >
                           <SelectTrigger className="h-8 w-44">
@@ -758,12 +759,7 @@ export default function PartnerTeamPage() {
                         <Button
                           size="xs"
                           variant="outline"
-                          onClick={() =>
-                            void updateMemberMutation.mutateAsync({
-                              memberId: m.id,
-                              isActive: !m.is_active,
-                            })
-                          }
+                          onClick={() => void handleToggleMemberActive(m.id, m.is_active)}
                         >
                           {m.is_active ? "Suspend" : "Activate"}
                         </Button>
@@ -771,10 +767,7 @@ export default function PartnerTeamPage() {
                           size="xs"
                           variant="ghost"
                           className="text-destructive"
-                          onClick={() => {
-                            removeStaffAssignment(m.id)
-                            void removeMemberMutation.mutateAsync(m.id)
-                          }}
+                          onClick={() => void handleRemoveMember(m.id)}
                         >
                           <Trash2 className="size-3.5" />
                         </Button>
@@ -833,7 +826,7 @@ export default function PartnerTeamPage() {
                       size="xs"
                       variant="ghost"
                       className="text-destructive"
-                      onClick={() => void deleteRoleMutation.mutateAsync(role.id)}
+                      onClick={() => void handleDeleteRole(role.id, role.name)}
                     >
                       Delete
                     </Button>

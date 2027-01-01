@@ -84,6 +84,9 @@ export class AppError extends Error {
       ...(this.requestId ? [`Request ID: ${this.requestId}`] : []),
       `Retryable: ${this.retryable ? "yes" : "no"}`,
       `Message: ${this.userMessage}`,
+      ...(this.devMessage && this.devMessage !== this.userMessage
+        ? [`Detail: ${this.devMessage}`]
+        : []),
       `Timestamp: ${this.timestamp}`,
     ]
     return lines.join("\n")

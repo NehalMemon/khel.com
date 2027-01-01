@@ -1,7 +1,15 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.0";
+import "@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@^2";
 import { z } from "npm:zod@^3.23.8";
+
+const LIST_USERS_PER_PAGE = 1000;
+const MAX_LIST_USERS_PAGES = 100;
+
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
 
 const inviteSchema = z.object({
   email: z.string({
@@ -11,98 +19,176 @@ const inviteSchema = z.object({
   venue_id: z.string({
     required_error: "Missing required fields: 'email' and 'venue_id' are required.",
     invalid_type_error: "Missing required fields: 'email' and 'venue_id' are required.",
-  }).min(1, "Missing required fields: 'email' and 'venue_id' are required."),
+  }).uuid("Invalid venue_id: must be a valid UUID."),
   permissions: z.array(z.string()).default([]),
 });
 
-serve(async (req: Request) => {
-  const corsHeaders: Record<string, string> = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  };
+function jsonResponse(body: Record<string, unknown>, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
 
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+Deno.serve(async (req: Request): Promise<Response> => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed. Only POST is accepted." }, 405);
   }
 
   try {
-    let rawBody: unknown = {};
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) {
+      return jsonResponse({ error: "Unauthorized caller: Missing Authorization header" }, 401);
+    }
+
+    const jwt = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!jwt) {
+      return jsonResponse({ error: "Unauthorized caller: Invalid token" }, 401);
+    }
+
+    let rawBody: unknown;
     try {
       rawBody = await req.json();
     } catch {
-      throw new Error("Missing required fields: 'email' and 'venue_id' are required.");
+      return jsonResponse(
+        { error: "Missing required fields: 'email' and 'venue_id' are required." },
+        400,
+      );
     }
 
     const parseResult = inviteSchema.safeParse(rawBody);
     if (!parseResult.success) {
-      throw new Error(parseResult.error.issues[0]?.message || "Missing required fields: 'email' and 'venue_id' are required.");
+      return jsonResponse(
+        {
+          error:
+            parseResult.error.issues[0]?.message ||
+            "Missing required fields: 'email' and 'venue_id' are required.",
+        },
+        400,
+      );
     }
 
     const { email, venue_id, permissions } = parseResult.data;
 
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) throw new Error("Unauthorized caller: Missing Authorization header");
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
+      console.error("[invite-team-member] Missing Supabase environment variables");
+      return jsonResponse({ error: "Server configuration error" }, 500);
+    }
 
-    const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
-    if (!jwt) throw new Error("Unauthorized caller: Invalid token");
+    const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
 
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-      { global: { headers: { Authorization: authHeader } } }
-    );
-    
-    const { data: { user }, error: authError } = await supabaseClient.auth.getUser(jwt);
-    if (authError || !user) throw new Error("Unauthorized caller");
+    const {
+      data: { user },
+      error: authError,
+    } = await supabaseClient.auth.getUser(jwt);
+    if (authError || !user) {
+      return jsonResponse({ error: "Unauthorized caller" }, 401);
+    }
 
-    const supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-      { auth: { autoRefreshToken: false, persistSession: false } }
-    );
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
 
     const { data: venue, error: venueError } = await supabaseAdmin
-      .from('venues')
-      .select('id, owner_id')
-      .eq('id', venue_id)
-      .single();
+      .from("venues")
+      .select("id, owner_id")
+      .eq("id", venue_id)
+      .maybeSingle();
 
-    if (venueError || !venue) {
-      throw new Error("Venue not found.");
+    if (venueError) {
+      console.error("[invite-team-member] Failed to fetch venue:", venueError.message);
+      return jsonResponse({ error: "Failed to verify venue." }, 500);
+    }
+
+    if (!venue) {
+      return jsonResponse({ error: "Venue not found." }, 404);
     }
 
     if (venue.owner_id !== user.id) {
-      const { data: callerProfile } = await supabaseAdmin
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
+      const { data: canManageTeam, error: permError } = await supabaseClient.rpc(
+        "has_venue_permission",
+        { p_venue_id: venue_id, p_permission: "manage_team" },
+      );
 
-      if (callerProfile?.role !== 'admin' && callerProfile?.role !== 'super_admin') {
-        throw new Error("Unauthorized: You do not own this venue.");
+      if (permError) {
+        console.error("[invite-team-member] has_venue_permission RPC failed:", permError.message);
+        return jsonResponse({ error: "Failed to verify team management permissions." }, 500);
+      }
+
+      if (canManageTeam !== true) {
+        return jsonResponse(
+          { error: "Forbidden: You do not have permission to manage this venue's team." },
+          403,
+        );
       }
     }
 
     let newUserId: string;
-    const { data: authData, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
-      data: { 
-        role: 'venue_staff',
-        name: email.split('@')[0]
-      }
-    });
+    const { data: authData, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(
+      email,
+      {
+        data: {
+          role: "venue_staff",
+          name: email.split("@")[0],
+        },
+      },
+    );
 
     if (inviteError) {
-      const { data: existingUsers } = await supabaseAdmin.auth.admin.listUsers();
-      const existing = existingUsers?.users?.find(u => u.email?.toLowerCase() === email.toLowerCase());
-      if (existing) {
-        newUserId = existing.id;
-      } else {
-        throw inviteError;
+      const normalizedEmail = email.trim().toLowerCase();
+      let existingUserId: string | null = null;
+      let exhaustedPages = false;
+
+      for (let page = 1; page <= MAX_LIST_USERS_PAGES; page += 1) {
+        const { data: existingUsers, error: listError } =
+          await supabaseAdmin.auth.admin.listUsers({
+            page,
+            perPage: LIST_USERS_PER_PAGE,
+          });
+        if (listError) {
+          console.error("[invite-team-member] listUsers failed:", listError.message);
+          return jsonResponse({ error: "Failed to look up existing user." }, 500);
+        }
+
+        const users = existingUsers?.users ?? [];
+        const existing = users.find((u) => u.email?.toLowerCase() === normalizedEmail);
+        if (existing) {
+          existingUserId = existing.id;
+          break;
+        }
+
+        if (users.length < LIST_USERS_PER_PAGE) {
+          break;
+        }
+
+        if (page === MAX_LIST_USERS_PAGES) {
+          exhaustedPages = true;
+        }
       }
+
+      if (exhaustedPages && !existingUserId) {
+        console.warn(
+          "[invite-team-member] Reached MAX_LIST_USERS_PAGES while searching for existing user",
+        );
+      }
+
+      if (!existingUserId) {
+        return jsonResponse({ error: inviteError.message }, 400);
+      }
+      newUserId = existingUserId;
     } else if (authData?.user) {
       newUserId = authData.user.id;
     } else {
-      throw new Error("Failed to invite user.");
+      return jsonResponse({ error: "Failed to invite user." }, 500);
     }
 
     const { data: inviteeProfile } = await supabaseAdmin
@@ -117,30 +203,31 @@ serve(async (req: Request) => {
         .update({ role: "venue_staff" })
         .eq("id", newUserId);
 
-      if (staffRoleErr) throw staffRoleErr;
+      if (staffRoleErr) {
+        console.error("[invite-team-member] Failed to update invitee role:", staffRoleErr.message);
+        return jsonResponse({ error: staffRoleErr.message }, 500);
+      }
     }
 
-    const { error: teamError } = await supabaseAdmin
-      .from('venue_team')
-      .upsert({
-        venue_id: venue_id,
+    const { error: teamError } = await supabaseAdmin.from("venue_team").upsert(
+      {
+        venue_id,
         user_id: newUserId,
-        permissions: permissions,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'venue_id,user_id' });
+        permissions,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "venue_id,user_id" },
+    );
 
-    if (teamError) throw teamError;
+    if (teamError) {
+      console.error("[invite-team-member] Failed to upsert venue_team:", teamError.message);
+      return jsonResponse({ error: teamError.message }, 500);
+    }
 
-    return new Response(JSON.stringify({ success: true, message: "Team member invited successfully." }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      status: 200,
-    });
-
+    return jsonResponse({ success: true, message: "Team member invited successfully." }, 200);
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : "An unexpected error occurred";
-    return new Response(JSON.stringify({ error: errorMessage }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      status: 400,
-    });
+    console.error("[invite-team-member] Unexpected error:", errorMessage);
+    return jsonResponse({ error: errorMessage }, 500);
   }
 });
